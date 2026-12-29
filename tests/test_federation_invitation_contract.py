@@ -22,7 +22,10 @@ def test_new_chat_and_first_send_are_explicit_limited_basic_consent_actions():
     assert 'function newChat(){if(busy)return;turns=[];' in CHAT_JS
     assert 'await startFederation(authorization.identity,authorization.consentRecord)' in CHAT_JS
     assert 'consent("NEW_CHAT_CLICK")' in CHAT_JS
-    assert 'firstSendOptIn=consent("FIRST_CHAT_SEND").then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
+    assert 'firstSendOptIn=(async()=>{let authorization=null;' in CHAT_JS
+    assert 'if(!authorization)authorization=await consent("FIRST_CHAT_SEND")' in CHAT_JS
+    assert 'await startFederation(authorization.identity,authorization.consentRecord)' in CHAT_JS
+    assert 'await sendFederatedMessage(text)' in CHAT_JS
     assert 'consent("NEW_CHAT_CLICK")' in CHAT_JS
     assert 'consent:isNewChat?"EXPLICIT_NEW_CHAT_ACTION":"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"' in CHAT_JS
     assert 'expiresAt:now+31536000000,consent:isNewChat?"EXPLICIT_NEW_CHAT_ACTION":"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN",trigger}' in CHAT_JS
@@ -165,7 +168,7 @@ def test_nostr_identity_hello_does_not_accredit_membership_without_data_channel(
     assert 'event.state === "PEER_IDENTITY_AUTHENTICATED"' in chat
     assert 'IDENTITY_VERIFIED_WAITING_FOR_DATA_CHANNEL' in chat
     assert 'event.state === "PEER_AUTHENTICATED" && ["webrtc-datachannel","libp2p-circuit-relay-v2"].includes(event.transport)' in chat
-    assert 'replicationStatus = sendResult?.delivered > 0 ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE"' in chat
+    assert 'const replicationStatus = peerStoreAcknowledged ? "PEER_STORE_ACKNOWLEDGED" :' in chat
     assert 'replicated: false' in chat
 
 
