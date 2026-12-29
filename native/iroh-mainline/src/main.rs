@@ -769,6 +769,77 @@ mod tests {
         Ok(())
     }
 
+    use n0_mainline::Testnet;
+
+    #[tokio::test]
+    async fn signed_endpoint_address_round_trips_through_local_mainline_testnet(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let testnet = Testnet::new(3).await?;
+
+        let mut writer_builder = Dht::builder();
+        writer_builder.bootstrap(&testnet.bootstrap);
+        let writer = writer_builder.build()?;
+        assert!(writer.bootstrapped().await?);
+
+        let mut reader_builder = Dht::builder();
+        reader_builder.bootstrap(&testnet.bootstrap);
+        let reader = reader_builder.build()?;
+        assert!(reader.bootstrapped().await?);
+
+        let secret = SecretKey::generate();
+        let signer = SigningKey::from_bytes(&secret.to_bytes());
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(secret)
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr("127.0.0.1:0")?
+            .bind()
+            .await?;
+        let endpoint_addr = endpoint.addr();
+        assert!(!endpoint_addr.addrs.is_empty());
+
+        let (published_seq, published_expiry) =
+            publish_endpoint_address(&writer, &signer, &endpoint_addr).await?;
+        let (resolved_addr, resolved_seq, resolved_expiry) =
+            timeout(Duration::from_secs(10), async {
+                loop {
+                    match resolve_endpoint_address(&reader, &endpoint.id()).await {
+                        Ok(record) => return Ok::<_, Box<dyn std::error::Error>>(record),
+                        Err("ADDRESS_RECORD_NOT_FOUND") => {
+                            sleep(Duration::from_millis(50)).await;
+                        }
+                        Err(code) => return Err(std::io::Error::other(code).into()),
+                    }
+                }
+            })
+            .await??;
+
+        assert_eq!(resolved_addr, endpoint_addr);
+        assert_eq!(resolved_seq, published_seq);
+        assert_eq!(resolved_expiry, published_expiry);
+
+        let wrong_signer = SigningKey::from_bytes(&SecretKey::generate().to_bytes());
+        let spoofed_record = SignedEndpointAddressRecord {
+            schema: ADDRESS_RECORD_SCHEMA.to_owned(),
+            endpoint_id: endpoint.id().to_string(),
+            endpoint_addr: serde_json::to_string(&endpoint_addr)?,
+            issued_at_unix_ms: unix_time_ms()?,
+            expires_at_unix_ms: published_expiry,
+        };
+        let spoofed_value = serde_json::to_vec(&spoofed_record)?;
+        let spoofed_item = MutableItem::new(
+            &wrong_signer,
+            &spoofed_value,
+            published_seq.saturating_add(1),
+            Some(ADDRESS_RECORD_SALT),
+        );
+        assert!(matches!(
+            validate_endpoint_address_record(&endpoint.id(), &spoofed_item),
+            Err("ADDRESS_RECORD_SIGNER_MISMATCH")
+        ));
+
+        Ok(())
+    }
+
     #[test]
     fn namespace_hash_is_stable_and_scoped() {
         let first = infohash_for_namespace("iaogpt/federation/bootstrap/v1");
