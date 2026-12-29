@@ -171,17 +171,24 @@ try {
       signerPeerId: window.__node.peerId,
       peerId: remoteId,
       membershipScope: "BASIC",
+      sequence: 1,
+      previousHash: null,
       localConsent: window.__consentRecord,
       remoteConsent: auth.status.consentRecord,
       localHandshake: auth.status.localHandshake,
       remoteHandshake: { body: auth.status.handshake, signature: auth.status.signature, publicKey: auth.status.publicKey },
       createdAt: Date.now()
     };
+    const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" :
+      value && typeof value === "object" ? "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonical(value[key])).join(",")+"}" :
+      JSON.stringify(value);
+    const signature = await window.__node.sign(body);
+    const publicKey = b64(publicBytes);
+    const eventHash = b64(await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode(canonical({ body, signature, publicKey }))));
     const payload = {
       schema: "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1",
-      body,
-      signature: await window.__node.sign(body),
-      publicKey: b64(publicBytes)
+      body, signature, publicKey, eventHash
     };
     const sent = await window.__node.send(JSON.stringify(payload));
     const row = (await window.__node.allReceived()).find(item => {
