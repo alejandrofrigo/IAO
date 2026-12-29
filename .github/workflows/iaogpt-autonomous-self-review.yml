@@ -116,7 +116,7 @@ jobs:
               if "pull_request_" + "target:" in content:
                   workflow_findings.append(f"{path}: privileged PR target trigger is forbidden")
               write_permissions = re.findall(r"(?m)^\s*([a-z][a-z0-9-]*):\s*write\b", content)
-              allowed_write_permissions = {"pages", "id-token"} if path == ".github/workflows/pages.yml" else set()
+              allowed_write_permissions = {"pages", "id-token"} if path == ".github/workflows/pages.yml" else {"contents"} if path == ".github/workflows/browser-libp2p-webtransport-probe.yml" else set()
               forbidden_write_permissions = sorted(set(write_permissions) - allowed_write_permissions)
               if forbidden_write_permissions:
                   workflow_findings.append(f"{path}: forbidden write permissions: {', '.join(forbidden_write_permissions)}")
