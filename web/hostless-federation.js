@@ -754,7 +754,7 @@
       const requestId = Array.from(bytes.subarray(0, 16), byte => byte.toString(16).padStart(2, "0")).join("");
       const index = new DataView(buffer).getUint32(16, false);
       this.onStatus({ state: "P2P_BINARY_RECEIVED", peerId, requestId, index, bytes: bytes.length - BINARY_HEADER_BYTES, transport });
-      this.onBinaryMessage({ peerId, requestId, index, chunk: bytes.slice(BINARY_HEADER_BYTES) });
+      await this.onBinaryMessage({ peerId, requestId, index, chunk: bytes.slice(BINARY_HEADER_BYTES) });
     }
 
     async sendBinary(peerId, requestId, index, chunk) {
