@@ -140,22 +140,23 @@ try {
   assert.match(answer, /hola/i, "El modelo debe responder al prompt de prueba.");
   assert.equal(pageErrors.length, 0, pageErrors.join("\n"));
   const artifactSha256 = manifest.artifacts.find(item => item.path === "onnx/model_quantized.onnx")?.sha256;
-  await page.waitForFunction(async sha256 => {
-    const cache = await caches.open("iaogpt-p2p-artifacts-v1");
-    const key = new Request(new URL("./__iao_p2p_artifacts__/" + sha256, location.href).href);
-    const response = await cache.match(key);
-    return response?.headers.get("x-iao-verified-sha256") === sha256;
-  }, artifactSha256, { timeout: 30000 });
+  await page.waitForFunction(() => {
+    const state = window.__IAOGPT_P2P_ARTIFACT_CACHE__;
+    return state && state.status !== "PENDING";
+  }, undefined, { timeout: 30000 });
   const p2pArtifactCache = await page.evaluate(async sha256 => {
+    const state = window.__IAOGPT_P2P_ARTIFACT_CACHE__ || null;
     const cache = await caches.open("iaogpt-p2p-artifacts-v1");
     const key = new Request(new URL("./__iao_p2p_artifacts__/" + sha256, location.href).href);
     const response = await cache.match(key);
     return {
+      state,
       available: Boolean(response),
       verifiedSha256: response?.headers.get("x-iao-verified-sha256") || null
     };
   }, artifactSha256);
-  assert.equal(p2pArtifactCache.available, true, "El modelo verificado debe quedar disponible para servir a peers P2P.");
+  assert.equal(p2pArtifactCache.state?.status, "READY", "El modelo verificado debe quedar disponible para servir a peers P2P: " + JSON.stringify(p2pArtifactCache));
+  assert.equal(p2pArtifactCache.available, true);
   assert.equal(p2pArtifactCache.verifiedSha256, artifactSha256);
   report.p2pArtifactCache = { status: "VERIFIED_READY_FOR_P2P_SERVING", sha256: artifactSha256 };
   report.result = "IAOGPT_REAL_LOCAL_MODEL_INFERENCE_PASS";
