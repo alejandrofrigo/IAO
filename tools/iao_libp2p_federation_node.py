@@ -582,6 +582,11 @@ async def _run():
                 local_handshake_consent=False,
             )
             iroh_ticket = await iroh_listener.start()
+            for iroh_registration in peer_transport_registry.adapters_for({
+                "transport": "iroh",
+                "address": iroh_ticket,
+            }):
+                iroh_registration.adapter.endpoint_provider = iroh_listener
             iroh_listener_status = {
                 "enabled": True,
                 "state": "LISTENING",
