@@ -35,7 +35,7 @@ Only cryptographically authenticated peers participating through open P2P protoc
 |---|---|---|
 | `omega/federation_discovery_engine.py` | GitHub raw/API-backed node directory; probes arbitrary public API URLs | Exclude from membership discovery; replace with DHT and signed peer exchange |
 | `omega/federation_registry_api.py` | HTTP endpoint registration persisted via GitHub-backed engine | Exclude from sovereign runtime; retire after caller analysis |
-| `omega/central_coordinator.py` | Local process observer/coordinator | Never grant global federation authority or mandatory runtime role |
+| `omega/central_coordinator.py` (disabled legacy entrypoint; no coordinator or control plane) | Local process observer/coordinator | Never grant global federation authority or mandatory runtime role |
 | `omega/federation_candidate_registry.py` | In-memory candidate registry | Cache/test utility only; not membership truth |
 | `omega/federation_participant_registry.py` | In-memory participant registry | Cache/test utility only; not membership truth |
 | `vercel.json`, `render.production.yaml`, `.github/workflows/deploy-cloud-run.yml` | Hosted deployment recipes | Optional legacy distribution only; never sovereign runtime |
