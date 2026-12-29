@@ -190,6 +190,8 @@ jobs:
                   "federation.message",
                   "artifactTransfer.requestArtifact",
                   "cacheVerifiedArtifact",
+                  "P2P_MESSAGE_ACKNOWLEDGED",
+                  "replicationStatus",
               ),
               "web/p2p-artifact-transfer.js": (
                   "requestArtifact",
