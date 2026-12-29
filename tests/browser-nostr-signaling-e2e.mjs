@@ -132,7 +132,7 @@ try {
   const remotePeerId = authEvent.status.peerId;
   const relayAuthenticated = await waitFor(events =>
     events.some(event => event.type === "status" &&
-      event.status.state === "LIBP2P_WEBRTC_RELAY_AUTHENTICATED" &&
+      event.status.state === "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED" &&
       event.status.peerId === remotePeerId),
     "CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION"
   );
@@ -151,7 +151,7 @@ try {
   );
   const received = receivedEvents.find(event => event.type === "message" && event.message.peerId === remotePeerId);
   if (!received?.message?.id) throw new Error("CROSS_RUNNER_MESSAGE_ID_MISSING");
-  if (sent.transport !== "libp2p-webrtc-circuit-relay") {
+  if (sent.transport !== "libp2p-circuit-relay-v2") {
     throw new Error("APPLICATION_MESSAGE_DID_NOT_USE_LIBP2P_RELAY:" + sent.transport);
   }
 
@@ -264,12 +264,12 @@ try {
     const statuses = window.__events.filter(event => event.type === "status").map(event => event.status);
     return {
       directChunks: statuses.filter(status => ["P2P_BINARY_SENT","P2P_BINARY_RECEIVED"].includes(status.state) && status.transport === "webrtc-datachannel").length,
-      relayChunks: statuses.filter(status => ["P2P_BINARY_SENT","P2P_BINARY_RECEIVED"].includes(status.state) && status.transport === "libp2p-webrtc-circuit-relay").length
+      relayChunks: statuses.filter(status => ["P2P_BINARY_SENT","P2P_BINARY_RECEIVED"].includes(status.state) && status.transport === "libp2p-circuit-relay-v2").length
     };
   });
   const p2pArtifactTransport = binaryTransportEvidence.directChunks && binaryTransportEvidence.relayChunks
     ? "mixed-webrtc-and-libp2p-circuit-relay"
-    : binaryTransportEvidence.relayChunks ? "libp2p-webrtc-circuit-relay" : "webrtc-datachannel";
+    : binaryTransportEvidence.relayChunks ? "libp2p-circuit-relay-v2" : "webrtc-datachannel";
 
   const summary = {
     result:"PASS",
@@ -288,8 +288,8 @@ try {
     applicationTransport:sent.transport || authEvent.status.transport || "unknown",
     membershipEventTransport:membership.transport || "unknown",
     directWebRTCDataChannel:sent.transport === "webrtc-datachannel",
-    libp2pCircuitRelayFallback:sent.transport === "libp2p-webrtc-circuit-relay",
-    relayPeerId:relayAuthenticated.find(event => event.type === "status" && event.status.state === "LIBP2P_WEBRTC_RELAY_AUTHENTICATED")?.status.relayPeerId || null,
+    libp2pCircuitRelayFallback:sent.transport === "libp2p-circuit-relay-v2",
+    relayPeerId:relayAuthenticated.find(event => event.type === "status" && event.status.state === "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED")?.status.relayPeerId || null,
     nostrRelayFallback:false,
     signaling:"NIP-01 ephemeral events; NIP-44 encrypted SDP/ICE",
     sentMessageId:sent.id,
