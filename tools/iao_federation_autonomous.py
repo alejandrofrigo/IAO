@@ -1,4 +1,4 @@
-"""Disabled legacy HTTP/Nostr/IPFS federation autojoin pipeline.
+"""Disabled legacy hosted-directory federation autojoin pipeline.
 
 The sovereign federation runtime is the native libp2p peer process. This
 compatibility entrypoint does not query hosted directories or local HTTP APIs
