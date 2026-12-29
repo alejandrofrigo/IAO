@@ -122,8 +122,8 @@ def test_chat_messages_are_signed_and_queued_for_federation_after_first_send():
 
 def test_authenticated_federation_chat_messages_are_rendered_without_remote_execution():
     assert 'payload?.schema === "IAOGPT_CHAT_MESSAGE_V1"' in CHAT_JS
-    assert 'add("peer",payload.content)' in CHAT_JS
-    assert 'federationStatus.textContent="Federación: mensaje firmado y verificado recibido de "' in CHAT_JS
+    assert 'add("peer", payload.content)' in CHAT_JS
+    assert 'federationStatus.textContent = "Federación: mensaje firmado recibido de "' in CHAT_JS
     assert '.message.peer{' in CHAT_HTML
 
 
