@@ -15,7 +15,7 @@ Only cryptographically authenticated peers participating through open P2P protoc
 - **Storage:** content-addressed manifests, encrypted shards, peer-to-peer block exchange, erasure coding and signed durable receipts. Vault-style gossip and publicly verifiable selection may guide repair.
 - **Coordination:** peer-to-peer signed task leases, fencing tokens, deduplication, deterministic conflict resolution and replicated event logs; no singleton scheduler. BFT validator membership requires independently verified failure domains; the current protocol-peer cache explicitly reports zero such proofs.
 - **Recovery:** anti-entropy, peer-local journals, multiple independent replicas and source-loss retrieval. Bootstrap or hosted-service loss must not invalidate existing peer trust or data.
-- **AI execution:** each peer may run local models or explicitly opt into optional external model adapters. No vendor model API may be required for federation identity, consensus, routing, storage, or recovery.
+- **AI execution:** each peer runs local models or requests inference from bilaterally admitted IAOGPT peers. The sovereign model adapter factory exposes only local loopback Ollama; hosted vendor model APIs and arbitrary HTTPS model gateways are removed from the router and cannot be used as fallback.
 - **Autonomy:** supervisors may create/restart bounded local agent processes under prior resource authorization. These are local virtual peers until independent control and failure domains are proven.
 
 ## Permanent fail-closed rules
