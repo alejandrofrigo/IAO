@@ -66,6 +66,8 @@ on:
       - "omega/persistent_independent_peers.py"
       - "tests/test_persistent_independent_peers_unbounded.py"
       - "tools/iao_libp2p_federation_node.py"
+      - "omega/federation_mesh_contract.py"
+      - "tests/test_federation_mesh_contract.py"
       - "config/network-discovery.json"
       - "mobile/rust/edge-core/Cargo.toml"
       - "mobile/rust/edge-core/src/host.rs"
@@ -171,6 +173,8 @@ on:
       - "omega/persistent_independent_peers.py"
       - "tests/test_persistent_independent_peers_unbounded.py"
       - "tools/iao_libp2p_federation_node.py"
+      - "omega/federation_mesh_contract.py"
+      - "tests/test_federation_mesh_contract.py"
       - "config/network-discovery.json"
       - "mobile/rust/edge-core/Cargo.toml"
       - "mobile/rust/edge-core/src/host.rs"
@@ -256,3 +260,5 @@ jobs:
           python-version: "3.12"
       - name: Verify architecture invariant baseline
         run: python tools/check_sovereign_invariant.py
+      - name: Test bounded decentralized mesh topology policy
+        run: python -m pytest -q tests/test_federation_mesh_contract.py
