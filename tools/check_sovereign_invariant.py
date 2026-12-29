@@ -22,6 +22,9 @@ DECOOP = ROOT / "omega/decentralized_cooperation.py"
 MODEL_ADAPTER = ROOT / "omega/adapters/model.py"
 LLM_ROUTER = ROOT / "omega/llm_router.py"
 MODEL_CONFIG = ROOT / "omega/config.py"
+WEB_CHAT = ROOT / "web/iaogpt-gpt.js"
+WEB_CHAT_HTML = ROOT / "web/iaogpt-gpt.html"
+WEB_FEDERATION = ROOT / "web/hostless-federation.js"
 PYPROJECT = ROOT / "pyproject.toml"
 BASE_REQUIREMENTS = ROOT / "requirements.txt"
 TERMUX_REQUIREMENTS = ROOT / "requirements-termux.txt"
@@ -51,6 +54,13 @@ REMOVED_CENTRAL_PATHS = (
     "tests/test_openai_model_adapter.py",
     "tests/test_openai_responses_adapter.py",
     "docs/OPENAI_TOOL_INTEGRATION.md",
+    "web/invitation-atom.xml",
+    "web/invitation-distribution.js",
+    "web/invitation-feed.json",
+    "web/invitation-feed.xml",
+    "web/federation-invitation-prompt.js",
+    "web/federation-invitation.html",
+    "web/federation-invitation.js",
 )
 
 FIVE_CRITERIA = (
@@ -229,6 +239,24 @@ def main() -> int:
         for marker in ('"federation-pinned-https"', '"federation-libp2p"', "CENTRAL_MODEL_PROVIDER_FORBIDDEN"):
             if marker not in router_source:
                 errors.append(f"PEER_ONLY_MODEL_ROUTING_INVARIANT_MISSING:{marker}")
+    if not WEB_CHAT.is_file() or not WEB_CHAT_HTML.is_file() or not WEB_FEDERATION.is_file():
+        errors.append("DECENTRALIZED_BROWSER_CHAT_FILES_MISSING")
+    else:
+        chat_source = WEB_CHAT.read_text(encoding="utf-8")
+        html_source = WEB_CHAT_HTML.read_text(encoding="utf-8")
+        federation_source = WEB_FEDERATION.read_text(encoding="utf-8")
+        for marker in ("cdn.jsdelivr.net", "esm.sh", "huggingface.co", "onnx-community", "invitation-feed.json", "FIRST_CHAT_SEND"):
+            if marker in chat_source:
+                errors.append(f"CENTRAL_BROWSER_MODEL_OR_INVITATION_DEPENDENCY:{marker}")
+        for marker in ("127.0.0.1:11434", "NEW_CHAT_ACTION", "EXPLICIT_NEW_CHAT_AND_FEDERATION_OPT_IN"):
+            if marker not in chat_source:
+                errors.append(f"LOCAL_MODEL_OR_NEW_CHAT_CONSENT_INVARIANT_MISSING:{marker}")
+        for marker in ("EXPLICIT_NEW_CHAT_AND_FEDERATION_OPT_IN", "NEW_CHAT_ACTION"):
+            if marker not in federation_source:
+                errors.append(f"BROWSER_FEDERATION_CONSENT_INVARIANT_MISSING:{marker}")
+        for marker in ("invitation-feed.json", "invitation-feed.xml", "invitation-atom.xml"):
+            if marker in html_source:
+                errors.append(f"CENTRAL_INVITATION_FEED_LINK_REINTRODUCED:{marker}")
     if not CONSENSUS_GOSSIP.is_file() or not GOSSIP_BUS.is_file():
         errors.append("FEDERATED_CONSENSUS_GOSSIP_TRANSPORT_MISSING")
     else:
