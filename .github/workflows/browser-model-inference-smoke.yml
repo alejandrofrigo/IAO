@@ -1,0 +1,44 @@
+name: IAOGPT real browser model inference smoke
+
+on:
+  push:
+    branches: [fix/self-host-transformers-runtime]
+    paths:
+      - ".github/workflows/browser-model-inference-smoke.yml"
+      - "tests/browser-model-inference-smoke.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iaogpt-real-model-inference-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-model-inference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install pinned browser runtime and test tools
+        run: npm install --no-save --no-audit --no-fund playwright@1.55.0 @noble/curves@1.8.1 @noble/hashes@1.8.0 esbuild@0.28.2 @huggingface/transformers@3.8.1
+      - name: Build self-hosted Transformers.js and ONNX WASM runtime
+        run: node tools/build_browser_runtime.mjs
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Load the pinned 0.5B model, verify streaming SHA-256, and generate a real answer
+        run: node tests/browser-model-inference-smoke.mjs
+      - name: Retain real model inference evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iaogpt-browser-model-inference-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/iaogpt-browser-model-inference.json
+          if-no-files-found: warn
+          retention-days: 90

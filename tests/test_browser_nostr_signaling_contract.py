@@ -69,7 +69,7 @@ def test_chat_loads_signaling_before_transport_and_service_worker_caches_it():
     assert '"./nostr-curves.bundle.js"' in service_worker
     assert '"./nostr-signal-mesh.js"' in service_worker
     assert '"./federation-bootstrap.json"' in service_worker
-    assert 'CACHE_PREFIX + "v10"' in service_worker
+    assert 'CACHE_PREFIX + "v11"' in service_worker
     chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
     assert 'fetch("./federation-bootstrap.json"' in chat
     assert "signalingRelays:Array.isArray(bootstrap.signal_relays)" in chat
