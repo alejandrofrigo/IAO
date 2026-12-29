@@ -9,23 +9,23 @@ def _address(peer: str, port: int) -> str:
     return f"/ip4/192.0.2.{port}/tcp/{4000 + port}/p2p/{peer}"
 
 
-def test_configured_bootstrap_peers_precede_defaults_and_are_deduplicated():
+def test_configured_peer_invitations_are_deduplicated_without_vendor_defaults():
     custom = _address("QmYwAPJzv5CZsnAzt8auVTLpQ6t7gZ2xM7s3p8v4n6k9r1", 10)
     result = _bootstrap_addresses_from_env(json.dumps([custom, custom]))
 
     assert result[0] == custom
     assert len(result) <= MAX_BOOTSTRAP
     assert len(result) == len(set(result))
-    assert all(default in result for default in DEFAULT_BOOTSTRAP[: MAX_BOOTSTRAP - 1])
+    assert DEFAULT_BOOTSTRAP == ()
 
 
-def test_invalid_json_and_invalid_entries_fall_back_to_public_defaults():
-    assert _bootstrap_addresses_from_env("not-json") == list(DEFAULT_BOOTSTRAP[:MAX_BOOTSTRAP])
+def test_invalid_json_and_invalid_entries_never_inject_vendor_bootstrap_peers():
+    assert _bootstrap_addresses_from_env("not-json") == []
     result = _bootstrap_addresses_from_env(json.dumps(["https://example.invalid", 42, "/missing-peer-id"]))
-    assert result == list(DEFAULT_BOOTSTRAP[:MAX_BOOTSTRAP])
+    assert result == []
 
 
-def test_configured_list_is_bounded_and_never_duplicates_defaults():
+def test_configured_peer_invitation_list_is_bounded_and_deduplicated():
     peers = [_address(f"QmYwAPJzv5CZsnAzt8auVTLpQ6t7gZ2xM7s3p8v4n6k{i:04d}", 10 + i) for i in range(20)]
     result = _bootstrap_addresses_from_env(json.dumps(peers))
 
