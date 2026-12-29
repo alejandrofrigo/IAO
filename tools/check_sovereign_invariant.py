@@ -222,6 +222,9 @@ def main() -> int:
             errors.append("THIRD_PARTY_PUBLIC_DHT_OVERLAY_MUST_NOT_BE_REQUIRED")
         if "discovery_dht = dht" not in node_source:
             errors.append("DISCOVERY_MUST_USE_IAOGPT_APPLICATION_DHT")
+        for marker in ("create_mdns_discovery", "is_local_mdns_multiaddr", '"scope": "LOCAL_LINK_ONLY"'):
+            if marker not in node_source:
+                errors.append(f"DECENTRALIZED_LOCAL_LINK_DISCOVERY_MISSING:{marker}")
         if '"independence_group": admission["public_key"]' in node_source:
             errors.append("PEER_KEY_MUST_NOT_PROVE_INDEPENDENT_FAILURE_DOMAIN")
         if '"independent_failure_domains_verified": 0' not in node_source:
