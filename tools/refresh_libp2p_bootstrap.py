@@ -23,6 +23,8 @@ def build_manifest(
     observed = now or datetime.now(timezone.utc)
     if summary.get("result") != "PASS" or summary.get("relayReservationEstablished") is not True:
         raise ValueError("LIVE_CIRCUIT_RELAY_RESERVATION_NOT_PROVEN")
+    if summary.get("webrtcListenerAvailable") is not True or summary.get("relayFallbackAvailable") is not True:
+        raise ValueError("LIBP2P_WEBRTC_RELAY_FALLBACK_NOT_PROVEN")
     results = summary.get("results")
     if not isinstance(results, list):
         raise ValueError("RELAY_PROBE_RESULTS_MISSING")
@@ -77,6 +79,8 @@ def build_manifest(
             "runId": str(run_id),
             "actualPeerId": candidates[0]["peerId"],
             "relayReservationEstablished": True,
+            "webrtcListenerAvailable": True,
+            "relayFallbackAvailable": True,
             "discoveryOnly": True,
         },
     }
