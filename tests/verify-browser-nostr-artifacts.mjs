@@ -28,6 +28,16 @@ if (!a.localMembershipRecordPinned || !b.localMembershipRecordPinned ||
     !a.remoteMembershipRecordPinned || !b.remoteMembershipRecordPinned ||
     !a.remoteMembershipRecordVerified || !b.remoteMembershipRecordVerified) failures.push("membership_record_not_verified_and_persisted");
 if (!a.globalDiscoveryActive || !b.globalDiscoveryActive) failures.push("global_discovery_inactive");
+const artifactProvider = summaries.find(item => item.p2pArtifactRole === "provider");
+const artifactConsumer = summaries.find(item => item.p2pArtifactRole === "consumer");
+if (!artifactProvider || !artifactConsumer) failures.push("p2p_artifact_roles_missing");
+if (artifactProvider && artifactConsumer) {
+  if (!artifactProvider.p2pArtifactTransferVerified || !artifactConsumer.p2pArtifactTransferVerified) failures.push("p2p_artifact_transfer_unverified");
+  if (artifactProvider.p2pArtifactPeerId !== artifactConsumer.peerId ||
+      artifactConsumer.p2pArtifactPeerId !== artifactProvider.peerId) failures.push("p2p_artifact_peer_identity_mismatch");
+  if (artifactProvider.p2pArtifactSha256 !== artifactConsumer.p2pArtifactSha256 ||
+      artifactProvider.p2pArtifactBytes !== artifactConsumer.p2pArtifactBytes) failures.push("p2p_artifact_content_mismatch");
+}
 if (!a.mutualEd25519Authentication || !b.mutualEd25519Authentication) failures.push("ed25519_authentication_missing");
 if (!a.bilateralBasicConsent || !b.bilateralBasicConsent) failures.push("basic_consent_missing");
 if (a.acceptedRelays < 1 || b.acceptedRelays < 1) failures.push("no_public_relay_accepted");
@@ -45,6 +55,9 @@ const report = {
   directWebRTCDataChannel:true,
   bidirectionalSignedMessages:true,
   replicatedSignedMembershipLedger:true,
+  p2pArtifactTransfer:true,
+  p2pArtifactSha256:artifactConsumer?.p2pArtifactSha256 || null,
+  p2pArtifactBytes:artifactConsumer?.p2pArtifactBytes || null,
   membershipEventIds:[a.membershipEventId,b.membershipEventId],
   membershipEventHashes:[a.membershipEventHash,b.membershipEventHash],
   membershipEventTransport:"direct WebRTC DataChannel",
