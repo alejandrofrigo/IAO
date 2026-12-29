@@ -562,6 +562,9 @@ async def _run():
         PeerTransportRegistry(), host=host, local_peer_id=str(host.get_id()),
         signing_key=app_key, format_registry=INTEROP_REGISTRY,
     )
+    iroh_adapter = peer_transport_registry.adapter_for("iroh")
+    if iroh_adapter is not None:
+        iroh_adapter.identity_path = state_root / "federation" / "iroh" / "endpoint.key"
     # Iroh is an optional, direct-first native endpoint. Do not bind a new
     # network listener unless the operator explicitly enables it.
     iroh_listener = None
@@ -586,11 +589,8 @@ async def _run():
                 basic_auto_admit=BASIC_AUTO_ADMIT,
             )
             iroh_ticket = await iroh_listener.start()
-            for iroh_registration in peer_transport_registry.adapters_for({
-                "transport": "iroh",
-                "address": iroh_ticket,
-            }):
-                iroh_registration.adapter.endpoint_provider = iroh_listener
+            if iroh_adapter is not None:
+                iroh_adapter.endpoint_provider = iroh_listener
             iroh_listener_status = {
                 "enabled": True,
                 "state": "LISTENING",
