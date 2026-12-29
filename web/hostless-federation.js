@@ -462,12 +462,7 @@
     bindChannel(peerId, channel) {
       this.peers.get(peerId)._iaoChannel = channel;
       channel.onopen = async () => {
-        const challenge = crypto.randomUUID();
-        const body = { protocol: "iaogpt-federation-v1", peerId: this.peerId, challenge, issuedAt: Date.now() };
-        const signature = await crypto.subtle.sign("Ed25519", this.identity.privateKey, encoder.encode(canonical(body)));
-        const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
-        const signedHello = { body, publicKey, signature: bytesToB64(signature) };
-        this.localHandshakes.set(peerId, signedHello);
+        const signedHello = await this.createSignedHello(peerId);
         channel.send(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }));
         await this.retransmit(channel);
         await this.syncReceived(channel);
