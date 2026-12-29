@@ -26,6 +26,8 @@ WEB_CHAT = ROOT / "web/iaogpt-gpt.js"
 WEB_CHAT_HTML = ROOT / "web/iaogpt-gpt.html"
 WEB_FEDERATION = ROOT / "web/hostless-federation.js"
 API_MAIN = ROOT / "apps/api/main.py"
+PAGES_WORKFLOW = ROOT / ".github/workflows/pages.yml"
+CHAT_CONTRACT_WORKFLOW = ROOT / ".github/workflows/chat-web-availability.yml"
 PYPROJECT = ROOT / "pyproject.toml"
 BASE_REQUIREMENTS = ROOT / "requirements.txt"
 TERMUX_REQUIREMENTS = ROOT / "requirements-termux.txt"
@@ -64,6 +66,9 @@ REMOVED_CENTRAL_PATHS = (
     "web/federation-invitation-prompt.js",
     "web/federation-invitation.html",
     "web/federation-invitation.js",
+    "web/api-config.js",
+    "tools/configure_pages_api.py",
+    "tests/test_pages_api_config.py",
 )
 
 FIVE_CRITERIA = (
@@ -242,6 +247,18 @@ def main() -> int:
         for marker in ('"federation-pinned-https"', '"federation-libp2p"', "CENTRAL_MODEL_PROVIDER_FORBIDDEN"):
             if marker not in router_source:
                 errors.append(f"PEER_ONLY_MODEL_ROUTING_INVARIANT_MISSING:{marker}")
+    for path in (PAGES_WORKFLOW, CHAT_CONTRACT_WORKFLOW):
+        if not path.is_file():
+            errors.append(f"STATIC_CLIENT_WORKFLOW_MISSING:{path.relative_to(ROOT)}")
+            continue
+        workflow_source = path.read_text(encoding="utf-8")
+        for marker in ("configure_pages_api.py", "network_pulse.py", "IAO_API_BASE_URL", "cdn.jsdelivr.net", "huggingface.co", "MIRROR_BASE"):
+            if marker in workflow_source:
+                errors.append(f"CENTRAL_STATIC_CLIENT_DEPENDENCY_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
+    if PAGES_WORKFLOW.is_file():
+        pages_source = PAGES_WORKFLOW.read_text(encoding="utf-8")
+        if "cp -a web/. _site/" not in pages_source or "actions/deploy-pages@v4" not in pages_source:
+            errors.append("PAGES_MUST_BE_STATIC_CLIENT_MIRROR_ONLY")
     if not API_MAIN.is_file():
         errors.append("PEER_LOCAL_API_RUNTIME_MISSING")
     else:
