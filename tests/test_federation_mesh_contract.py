@@ -67,3 +67,11 @@ def test_overlay_dial_budget_adapts_to_small_device_capacity():
     budget = overlay_dial_budget({}, peer_capacity=8)
     assert budget["max_degree"] == 8
     assert budget["available_dial_slots"] == 8
+
+
+def test_overlay_dial_budget_never_exceeds_tiny_device_capacity():
+    from omega.federation_mesh_contract import overlay_dial_budget
+
+    budget = overlay_dial_budget({}, peer_capacity=2)
+    assert budget["max_degree"] == 2
+    assert budget["available_dial_slots"] == 2
