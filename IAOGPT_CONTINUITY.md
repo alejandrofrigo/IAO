@@ -191,3 +191,33 @@ Refresh [run 52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/527
 ### Next exact action
 
 Continue polling [run 52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521) until the independent-peer jobs complete or their 25-minute job timeout is reached. On completion, download both peer artifacts and the verifier artifact. If authentication times out, inspect each `failure.txt` and `logs.json` to identify whether the fault is Nostr rendezvous, relay reservation, stream authentication, or application protocol; correct only the evidenced cause on a new isolated branch. If the verifier passes, report cross-runner CI connectivity and signed exchange only, leaving operator accreditation and durable production replication ungranted. Keep PRs #465/#469 unmerged pending that evidence and required checks.
+
+
+## IAOGPT resume — cross-runner relay failure isolated; diagnostic PR #470 — 2026-12-30T14:17:29.552Z
+
+### Completed E2E evidence and exact failure
+
+- Browser federation run [52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521) has completed. Relay-candidate probe, browser model inference and same-runner A/B jobs passed; both independent-peer jobs failed; verifier failed.
+- Independent peer A job [163319572357](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521/job/163319572357), artifact [18248330939](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521/artifacts/18248330939), and peer B job [163319572430](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521/job/163319572430), artifact [18248101266](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521/artifacts/18248101266), both failed at `TIMEOUT_CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION`.
+- Both logs independently show Nostr discovery, a distinct Ed25519 identity, remote identity/consent authentication over WebRTC DataChannel, public Circuit Relay v2 reservation, and exchange of relay addresses. Neither produced `LIBP2P_CIRCUIT_RELAY_AUTHENTICATED`, so no signed application message or P2P artifact transfer over the libp2p relay was proven.
+- STUN reported some lookup/timeouts, but ICE reached connected and WebRTC peer authentication succeeded. Those STUN errors are not sufficient to explain the libp2p relay failure.
+- A separate `NOSTR_SIGNAL_REJECTED: The stream has been reset` appeared. It is a signaling-path symptom, not proven to be the root cause of the failed libp2p circuit dial.
+- The verifier artifact [18247058603](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521/artifacts/18247058603) is diagnostic/incomplete, as expected when peer summaries were not produced. No cross-runner accreditation.
+- A direct code inspection found that `bindChannel()` silently swallowed all errors from `receive()` and `receiveBinary()`. This hid errors from `acceptLibp2pRelayAddress()`, including signature/address validation or circuit-dial failures, so the precise failing substep was not observable from the original artifacts.
+
+### Isolated diagnostic correction
+
+- Created draft stacked PR #470: https://github.com/alejandrofrigo/IAO/pull/470
+- Branch `debug/browser-relay-address-errors`, head `5f592154c39b7f76777552d46583e6e9e59a18aa`, based on PR #469 head `ceed6f65b1164960fecd7ce7d928a289d8678b8e`.
+- The patch is diagnostic only: it surfaces rejected DataChannel control/binary message errors and emits explicit events for relay-address receipt, relay dial start and relay dial success. A contract test requires these events. It does not loosen authentication, consent, capability, storage, or accreditation rules.
+- Validation for PR #470 head started:
+  - CI [52768101895](https://github.com/alejandrofrigo/IAO/actions/runs/52768101895) queued.
+  - Mobile integration [52768101853](https://github.com/alejandrofrigo/IAO/actions/runs/52768101853) running.
+  - Quality gate [52768101852](https://github.com/alejandrofrigo/IAO/actions/runs/52768101852) pending.
+  - Container qualification [52768101846](https://github.com/alejandrofrigo/IAO/actions/runs/52768101846) pending.
+  - An earlier run on the intermediate commit was cancelled when the next commit superseded it; do not count it as a failed code check.
+- Existing mainline scheduled P2P discovery evidence run [52768080277](https://github.com/alejandrofrigo/IAO/actions/runs/52768080277) was observed in progress and was left untouched.
+
+### Next exact action
+
+Refresh PR #470's checks and the newly triggered browser federation E2E. Inspect the newly emitted `PEER_MESSAGE_REJECTED`, `LIBP2P_RELAY_ADDRESS_RECEIVED`, `LIBP2P_RELAY_DIAL_STARTED`, and `LIBP2P_RELAY_DIALED` events. Use the first missing event or explicit rejection reason to isolate the actual fault, then implement a functional fix on a further isolated branch. Do not merge PR #470, #469, or #465 yet. Even a successful cross-runner CI proof must leave independent-operator accreditation and durable replication ungranted until persistent externally controlled runtimes and restart/source-loss recovery are demonstrated.
