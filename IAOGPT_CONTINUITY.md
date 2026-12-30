@@ -257,3 +257,37 @@ Refresh PR #470's checks and the newly triggered browser federation E2E. Inspect
 ### Next exact action
 
 Inspect PR #470's complete diff and exact-head checks, then inspect the newly exposed inbound control/binary handler errors and relay dial logs. Determine whether the reset is caused by protocol negotiation, relay address/PeerID binding, reservation expiry, or handler framing. Add only a minimal regression for the demonstrated cause; rerun the two-runner E2E and inspect both peer artifacts plus the verifier. Keep #469/#470 draft until the verifier proves two distinct cross-runner identities, bilateral signed consent, successful libp2p application-stream exchange, and all relevant checks pass. Separately continue the #451–#461 Iroh/Mainline chain only after dependency/diff review; no durable remote replica or source-loss recovery is yet proven. Preserve all active main workflows.
+
+
+## IAOGPT continuation — libp2p control stream reset isolated; PR #471 — 2026-12-30T16:44Z
+
+### Fresh PR #470 E2E evidence
+
+- PR #470 head `5f592154c39b7f76777552d46583e6e9e59a18aa` remains draft/open. Its standard checks all passed on that exact head: Python CI [52768131430](https://github.com/alejandrofrigo/IAO/actions/runs/52768131430), mobile integration [52768131495](https://github.com/alejandrofrigo/IAO/actions/runs/52768131495), quality gate [52768131453](https://github.com/alejandrofrigo/IAO/actions/runs/52768131453), container qualification [52768131420](https://github.com/alejandrofrigo/IAO/actions/runs/52768131420), and persistent worker contract [52768131416](https://github.com/alejandrofrigo/IAO/actions/runs/52768131416).
+- Browser federation E2E [52768131567](https://github.com/alejandrofrigo/IAO/actions/runs/52768131567) failed. Both peer jobs [163326239508](https://github.com/alejandrofrigo/IAO/actions/runs/52768131567/job/163326239508) and [163326239591](https://github.com/alejandrofrigo/IAO/actions/runs/52768131567/job/163326239591) failed; verifier job [163328557842](https://github.com/alejandrofrigo/IAO/actions/runs/52768131567/job/163328557842) failed. Artifacts: peer A [18248940804](https://github.com/alejandrofrigo/IAO/actions/runs/52768131567/artifacts/18248940804), peer B [18247174434](https://github.com/alejandrofrigo/IAO/actions/runs/52768131567/artifacts/18247174434), verifier [18249440164](https://github.com/alejandrofrigo/IAO/actions/runs/52768131567/artifacts/18249440164).
+- Diagnostic events now prove both peers received relay addresses, began relay dialing, and emitted `LIBP2P_RELAY_DIALED`; subsequent control-protocol attempts failed with `The stream has been reset`. `PEER_MESSAGE_REJECTED` also recorded the reset. The E2E still timed out at `TIMEOUT_CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION`; no `LIBP2P_CIRCUIT_RELAY_AUTHENTICATED`, signed application exchange, or successful artifact transfer was proven. Browser storage reported `supported=true,persisted=false`.
+
+### Root cause isolated from code + API contract
+
+- In `web/hostless-federation.js`, shared helper `sendLibp2pStreamChunks()` called `stream.close()` immediately after sending request bytes. Callers then attempted to read the signed hello response / acknowledgements from that same stream.
+- The libp2p Stream interface for the connection API used by this runtime defines `close()` as closing both reading and writing, while `closeWrite()` half-closes only the local writable side and preserves the readable side. Reference: https://libp2p.github.io/js-libp2p/interfaces/_libp2p_interface.Stream.html. This matches the observed sequence: relay connection reached `LIBP2P_RELAY_DIALED`, but the bidirectional application control stream reset before its response could be read.
+- This is a code/API-backed root-cause finding, not yet a verified fix. The next E2E must prove signed hello exchange in both directions.
+
+### Isolated functional correction PR #471
+
+- Created draft PR #471: https://github.com/alejandrofrigo/IAO/pull/471
+- Branch `fix/browser-libp2p-half-close-stream`, head `c6c97b9f28665d51aa4598fc0c6fa2a07a71ee02`, stacked on PR #470 head `5f592154c39b7f76777552d46583e6e9e59a18aa`.
+- Changed exactly two files:
+  - `web/hostless-federation.js`: helper now requires `stream.closeWrite()` and awaits it, preserving the read side; it fails explicitly if half-close is unsupported.
+  - `tests/test_browser_libp2p_webtransport_contract.py`: updates the contract and adds a regression assertion that the control request/response stream half-closes its write side.
+- PR #471 created successfully and remains draft/open; not merged. Fresh head checks have started and are queued at inspection: Python 3.12/3.13, API contract, mobile Chromium, quality validation, Docker build, local Chromium A/B, relay candidate probe, real model inference and persistent worker contract. Runs include [52794391807](https://github.com/alejandrofrigo/IAO/actions/runs/52794391807), [52794391891](https://github.com/alejandrofrigo/IAO/actions/runs/52794391891), [52794391864](https://github.com/alejandrofrigo/IAO/actions/runs/52794391864), [52794391823](https://github.com/alejandrofrigo/IAO/actions/runs/52794391823), [52794392007](https://github.com/alejandrofrigo/IAO/actions/runs/52794392007), [52794391853](https://github.com/alejandrofrigo/IAO/actions/runs/52794391853). Additional duplicate push-triggered validation attempts exist; do not cancel any.
+
+### Mainline and continuity safety
+
+- `main` remains `484aaee3b343cd963682174ae67ed6c23c57ada8`; no product PR merged.
+- Mainline scheduled P2P evidence run [52768080277](https://github.com/alejandrofrigo/IAO/actions/runs/52768080277) completed successfully. This is scheduled discovery evidence only, not a proof of admitted peers or durable replicas.
+- PRs #465, #469, #470, and #471 remain unmerged; #470/#471 are draft and stacked. No accreditation change.
+
+### Next exact action
+
+Refresh PR #471's exact-head checks and cross-runner E2E. Inspect both peer logs and verifier artifacts. Confirm that `closeWrite()` allows the inbound handler to receive the complete request and the initiator to receive the signed hello response; then require bilateral libp2p authentication, signed application exchange and artifact transfer. If a new failure occurs, use its first explicit event/reason before changing code. Keep the stacked PRs draft and do not claim durable replication, independent-operator accreditation, or production. Preserve all active main workflows.
