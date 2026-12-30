@@ -3,6 +3,28 @@
   "source": "public-community-relay-catalogue",
   "candidates": [
     {
+      "peerId": "12D3KooWAKWDQtKdWavimKgFJGzXPEZRPW8vPbgw2VwXNTZABUFz",
+      "multiaddr": "/dns4/50-117-88-14.k51qzi5uqu5dgdac0q0adop3f96f9szypvxv2wgtduom1lu0ui53g0nmga76fl.libp2p.direct/tcp/4113/tls/ws/p2p/12D3KooWAKWDQtKdWavimKgFJGzXPEZRPW8vPbgw2VwXNTZABUFz",
+      "transport": "websockets",
+      "source": "public-libp2p-dht-relay-reservation-observation",
+      "verificationStatus": "DISCOVERY_RELAY_RESERVATION_OBSERVED",
+      "sourceRunId": "52637484872",
+      "sourceReportSha256": "d4a1ba12d22677159a2adcd42e43b44469dddfc87cc1b447a94542815c84a3b1",
+      "observedAt": "2026-12-29T23:33:51.470268+00:00",
+      "expiresAt": "2026-12-30T23:33:51.470268+00:00"
+    },
+    {
+      "peerId": "12D3KooWJZJS2rsP7KRBhiuQUCeqwwcJpWkJmJ2d7LafsxQooVaJ",
+      "multiaddr": "/dns4/73-4-6-249.k51qzi5uqu5djf40hl1au7b6tznmtq4b1nck6l66nvlb9pboihktpm1f8ywbsb.libp2p.direct/tcp/4101/tls/ws/p2p/12D3KooWJZJS2rsP7KRBhiuQUCeqwwcJpWkJmJ2d7LafsxQooVaJ",
+      "transport": "websockets",
+      "source": "public-libp2p-dht-relay-reservation-observation",
+      "verificationStatus": "DISCOVERY_RELAY_RESERVATION_OBSERVED",
+      "sourceRunId": "52637484872",
+      "sourceReportSha256": "d4a1ba12d22677159a2adcd42e43b44469dddfc87cc1b447a94542815c84a3b1",
+      "observedAt": "2026-12-29T23:33:51.470268+00:00",
+      "expiresAt": "2026-12-30T23:33:51.470268+00:00"
+    },
+    {
       "peerId": "12D3KooWNAHhp6rp11SvCDA84zua3hhEYTLNjgKmEDmt1BddtLdf",
       "multiaddr": "/dns/relay.minip2p.com/udp/19876/quic-v1/webtransport/p2p/12D3KooWNAHhp6rp11SvCDA84zua3hhEYTLNjgKmEDmt1BddtLdf",
       "transport": "webtransport",

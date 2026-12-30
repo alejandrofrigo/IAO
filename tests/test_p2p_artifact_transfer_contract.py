@@ -9,7 +9,7 @@ def test_browser_chat_loads_authenticated_p2p_artifact_transfer_runtime():
     service_worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert '<script src="./p2p-artifact-transfer.js"></script>' in html
     assert '"./p2p-artifact-transfer.js"' in service_worker
-    assert 'const CACHE = CACHE_PREFIX + "v16";' in service_worker
+    assert 'const CACHE = CACHE_PREFIX + "v18";' in service_worker
 
 
 def test_chat_serves_only_streaming_sha256_verified_model_artifacts_to_authenticated_peers():

@@ -199,6 +199,12 @@
           this.seenEvents.has(event.id) || !this.tools.verifyEvent(event)) return;
       if (!Array.isArray(event.tags) ||
           !event.tags.some(tag => Array.isArray(tag) && tag[0] === "t" && tag[1] === this.room)) return;
+      // Public relays echo our own published events to this subscription. They
+      // are not inbound peer traffic and their "to" field names the other peer.
+      if (this.pubkey && event.pubkey === this.pubkey) {
+        this.onStatus({ state: "NOSTR_SELF_ECHO_IGNORED", eventId: event.id });
+        return;
+      }
       this.seenEvents.add(event.id);
       if (this.seenEvents.size > 2000) this.seenEvents.delete(this.seenEvents.values().next().value);
       let message;

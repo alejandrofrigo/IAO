@@ -277,6 +277,9 @@ def test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding(web_o
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
         page = context.new_page()
+        browser_errors = []
+        page.on("pageerror", lambda error: browser_errors.append(error.message))
+        page.on("console", lambda message: browser_errors.append("console: " + message.text) if message.type == "error" else None)
         page.emulate_media(reduced_motion="reduce")
         _open_chat_without_model_network(page, web_origin)
         page.get_by_role("button", name="Abrir menú").click()
@@ -306,6 +309,9 @@ def test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding(web_o
           return Boolean(identity && consent && state && state.trigger === 'NEW_CHAT_CLICK');
         }""", timeout=15000)
         stored = _read_identity(page)
+        stored["uiStatus"] = page.locator("#status").inner_text()
+        stored["federationStatus"] = page.locator("#federation-status").inner_text()
+        stored["browserErrors"] = browser_errors
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
         assert identity and identity["privateKeyPresent"] and identity["privateKeyExtractable"] is False, stored
         assert consent and consent["signature"] and consent["body"], stored

@@ -22,7 +22,7 @@ def test_refresh_requires_a_live_circuit_relay_reservation_and_peer_identity():
             "relayServiceSupported": True,
             "relayReservationEstablished": True,
             "webrtcRelayAddressAvailable": True,
-            "webrtcRelayMultiaddrs": ["/dns/relay.example/udp/4002/quic-v1/webtransport/p2p/12D3KooWTestPeer/p2p-circuit/webrtc/p2p/12D3KooWLocalPeer"],
+            "webrtcRelayMultiaddrs": ["/dns/relay.example/udp/4002/quic-v1/webtransport/p2p/12D3KooWTestPeer/p2p-circuit/p2p/12D3KooWLocalPeer"],
         }],
     }
     manifest = build_manifest(summary, b"verified-report", "123", "abc123", now)
@@ -68,7 +68,7 @@ def test_refresh_accepts_ca_signed_dns_webtransport_relay_without_certhash():
             "relayServiceSupported": True,
             "relayReservationEstablished": True,
             "webrtcRelayAddressAvailable": True,
-            "webrtcRelayMultiaddrs": ["/dns/relay.minip2p.com/udp/19876/quic-v1/webtransport/p2p/" + peer_id + "/p2p-circuit/webrtc/p2p/12D3KooWLocalPeer"],
+            "webrtcRelayMultiaddrs": ["/dns/relay.minip2p.com/udp/19876/quic-v1/webtransport/p2p/" + peer_id + "/p2p-circuit/p2p/12D3KooWLocalPeer"],
         }],
     }
     manifest = build_manifest(summary, b"verified-ca-relay", "456", "def456")

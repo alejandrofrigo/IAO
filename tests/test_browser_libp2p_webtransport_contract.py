@@ -9,16 +9,17 @@ def test_browser_libp2p_bootstrap_is_discovery_only_and_expiring():
     assert manifest["schema"] == "IAOGPT_LIBP2P_BROWSER_BOOTSTRAP_CANDIDATES_V1"
     assert manifest["discoveryOnly"] is True
     assert manifest["candidateOnly"] is True
-    assert manifest["browserVerified"] is True
-    assert manifest["browserVerification"]["result"] == "PASS"
-    assert manifest["browserVerification"]["actualPeerId"] == manifest["candidates"][0]["peerId"]
-    assert manifest["browserVerification"]["discoveryOnly"] is True
+    assert manifest["browserVerified"] is False
+    assert "browserVerification" not in manifest
+    assert len(manifest["candidates"]) >= 1
+    assert all(peer["verificationStatus"] == "DISCOVERY_RELAY_RESERVATION_OBSERVED" for peer in manifest["candidates"])
+    assert all(peer["sourceReportSha256"] == manifest["source"]["reportSha256"] for peer in manifest["candidates"])
+    assert all(peer["expiresAt"] == manifest["expiresAt"] for peer in manifest["candidates"])
     assert manifest["enrollmentPerformed"] is False
     assert manifest["applicationMessagesSent"] is False
     assert manifest["expiresAt"] > manifest["source"]["observedAt"]
     assert isinstance(manifest["source"]["runId"], str) and manifest["source"]["runId"]
     assert len(manifest["source"]["reportSha256"]) == 64
-    assert isinstance(manifest["browserVerification"]["runId"], str)
     assert len(manifest["candidates"]) >= 1
     for peer in manifest["candidates"]:
         assert peer["transport"] in {"webtransport", "websockets"}
@@ -41,6 +42,16 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     assert 'from "@multiformats/multiaddr"' in entry
     assert "api.multiaddr(candidate.multiaddr)" in probe
     assert "window.IAOGPT_LIBP2P_BROWSER" in entry
+    assert "connectionEncrypters: [noise()]" in entry
+    assert "connectionEncryption:" not in entry
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "async (stream, connection) =>" in hostless
+    assert "sendLibp2pStreamChunks" in hostless
+    assert "stream.send(" in hostless
+    assert "stream.close()" in hostless
+    assert "stream.closeWrite()" not in hostless
+    assert "stream.sink(" not in hostless
+    assert "stream.source" not in hostless
     assert "window.IAOGPTBrowserLibp2pProbe" in probe
     test = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "applicationMessagesSent:false" in test
@@ -87,7 +98,7 @@ def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transpor
     assert 'state: "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED"' in hostless
     assert 'this.sendLibp2pPacket(peerId, JSON.parse(packet))' in hostless
     assert '"./libp2p-browser.bundle.js"' in worker
-    assert 'CACHE_PREFIX + "v16"' in worker
+    assert 'CACHE_PREFIX + "v18"' in worker
     assert 'web/libp2p-browser-entry.mjs --bundle' in pages
     assert "@libp2p/dcutr@3.0.37" in pages
 
@@ -113,10 +124,14 @@ def test_existing_browser_federation_workflow_runs_two_independent_relay_peers()
     assert "p2p_artifact_data_plane_not_circuit_relay" in verifier
 
 
-def test_probe_can_revalidate_expired_relay_candidates_before_refreshing_manifest():
+def test_probe_rejects_expired_or_unbound_relay_candidates_before_network_dial():
     probe_e2e = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
-    assert "Date.now() >= Date.parse(bootstrap.expiresAt)" not in probe_e2e
+    assert "bootstrapExpiresAt <= now" in probe_e2e
+    assert "now - sourceObservedAt > 24 * 60 * 60 * 1000" in probe_e2e
+    assert "candidate.sourceReportSha256 === bootstrap.source.reportSha256" in probe_e2e
+    assert "Number.isFinite(Date.parse(candidate.expiresAt))" in probe_e2e
+    assert "NO_FRESH_AUTHENTICATED_DISCOVERY_CANDIDATES" in probe_e2e
     assert "Date.now()<Date.parse(manifest.expiresAt)" in app
 
 
@@ -270,10 +285,13 @@ def test_browser_libp2p_runtime_listens_for_webrtc_over_circuit_relay_and_enable
     probe = (ROOT / "web" / "libp2p-browser-probe.js").read_text(encoding="utf-8")
     assert 'listen.push("/webrtc")' in entry
     assert 'dcutr: dcutr()' in entry
-    assert "/p2p-circuit/webrtc/p2p/" in probe
-    assert 'const suffix = "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId' in hostless
+    assert '"/p2p-circuit/p2p/"' in probe
+    assert 'const relayPath = "/p2p/" + actualPeerId + "/p2p-circuit/p2p/" + node.peerId.toString();' in probe
+    assert ".filter(address => address.endsWith(relayPath));" in probe
+    assert 'const suffix = "/p2p-circuit/p2p/" + body.libp2pPeerId' in hostless
     assert "body.multiaddr" in hostless
-    assert "item.multiaddr === relayBase" in hostless
+    assert "this.authenticatedPeers.has(peerId)" in hostless
+    assert "this.libp2pCandidates.find(item =>" not in hostless
 
 
 def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
@@ -282,4 +300,68 @@ def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
     assert 'fetch("./libp2p-relay-seeds.json",{cache:"no-store"})' in chat
     assert 'verificationStatus:"UNVERIFIED_SEED"' in chat
     assert 'connection.remotePeer.toString() !== candidate.peerId' in transport
-    assert 'LIBP2P_CIRCUIT_RELAY_RESERVATION_UNAVAILABLE' in transport
+    assert 'LIBP2P_NODE_READY_WITHOUT_LOCAL_RELAY' in transport
+
+
+def test_circuit_relay_allows_only_bounded_federation_control_streams():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    control_handler = hostless.split('await node.handle("/iaogpt/federation/1.0.0"', 1)[1].split(
+        'await node.handle("/iaogpt/federation-binary/1.0.0"', 1
+    )[0]
+    binary_handler = hostless.split('await node.handle("/iaogpt/federation-binary/1.0.0"', 1)[1].split(
+        "await node.start();", 1
+    )[0]
+    assert "runOnLimitedConnection: true" in control_handler
+    assert "runOnLimitedConnection: true" not in binary_handler
+    assert 'dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true })' in hostless
+    assert 'dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true })' in hostless
+    assert 'dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation-binary/1.0.0")' in hostless
+    assert "LIBP2P_FEDERATION_FRAME_TOO_LARGE" in hostless
+
+def test_simultaneous_relay_dials_wait_for_verified_peer_binding_and_ignore_nostr_self_echoes():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    nostr = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    control_handler = hostless.split('await node.handle("/iaogpt/federation/1.0.0"', 1)[1].split(
+        'await node.handle("/iaogpt/federation-binary/1.0.0"', 1
+    )[0]
+    assert "const bindingDeadline = Date.now() + 10000" in control_handler
+    assert "this.libp2pPeerBindings.get(remoteLibp2pPeerId)" in control_handler
+    assert "this.authenticatedPeers.has(peerId)" in control_handler
+    assert "this.nostrDiscoveredPeers.has(peerId)" not in control_handler
+    assert "LIBP2P_PEER_BINDING_NOT_VERIFIED" in control_handler
+    assert "event.pubkey === this.pubkey" in nostr
+    assert "NOSTR_SELF_ECHO_IGNORED" in nostr
+
+def test_circuit_relay_control_handshake_exchanges_signed_hello_in_both_directions():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    inbound = hostless.split('await node.handle("/iaogpt/federation/1.0.0"', 1)[1].split(
+        'await node.handle("/iaogpt/federation-binary/1.0.0"', 1
+    )[0]
+    dial = hostless.split("async acceptLibp2pRelayAddress", 1)[1].split(
+        "async sendLibp2pPacket", 1
+    )[0]
+    assert 'if (packet.type === "hello")' in inbound
+    assert 'responses.push(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))' in inbound
+    assert "responsePackets.length !== 1" in dial
+    assert "LIBP2P_REMOTE_HELLO_MISSING" in dial
+    assert 'await this.receive(peerId, null, raw, "libp2p-circuit-relay-v2")' in dial
+    assert "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED" in dial
+
+
+def test_libp2p_federation_can_start_and_exchange_relay_addresses_without_nostr_or_static_seeds():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    start = hostless.split("async start(providedIdentity", 1)[1].split("async openDb()", 1)[0]
+    relay = hostless.split("async startLibp2pRelay()", 1)[1].split("async announceLibp2pAddress", 1)[0]
+    announce = hostless.split("async announceLibp2pAddress", 1)[1].split("async acceptLibp2pRelayAddress", 1)[0]
+    accept = hostless.split("async acceptLibp2pRelayAddress", 1)[1].split("async sendLibp2pPacket", 1)[0]
+    receive = hostless.split("async receive(peerId", 1)[1].split("async send(payload)", 1)[0]
+    assert "if (window.IAOGPT_LIBP2P_BROWSER?.createNode)" in start
+    assert "if (this.libp2pNode) return;" in relay
+    assert "LIBP2P_NODE_READY_WITHOUT_LOCAL_RELAY" in relay
+    assert "for (const peerId of this.authenticatedPeers)" in relay
+    assert "this.authenticatedPeers.has(peerId)" in announce
+    assert 'type: "libp2p_relay_address"' in announce
+    assert 'msg.type === "libp2p_relay_address"' in receive
+    assert "this.authenticatedPeers.has(peerId)" in accept
+    assert "this.libp2pCandidates.find(item =>" not in accept
+    assert "this.nostrDiscoveredPeers.has(peerId)" not in accept

@@ -41,21 +41,28 @@ try {
     const bootstrap = await response.json();
     const seedResponse = await fetch("/libp2p-relay-seeds.json", {cache:"no-store"});
     const seeds = await seedResponse.json();
-    if (!bootstrap.source?.reportSha256 || !Array.isArray(bootstrap.candidates) ||
-        !Number.isFinite(Date.parse(bootstrap.expiresAt)) ||
-        !Number.isFinite(Date.parse(bootstrap.source.observedAt))) {
+    const now = Date.now();
+    const bootstrapExpiresAt = Date.parse(bootstrap.expiresAt);
+    const sourceObservedAt = Date.parse(bootstrap.source?.observedAt);
+    if (!bootstrap.source?.reportSha256 || !/^[a-f0-9]{64}$/.test(bootstrap.source.reportSha256) ||
+        !Array.isArray(bootstrap.candidates) ||
+        !Number.isFinite(bootstrapExpiresAt) || bootstrapExpiresAt <= now ||
+        !Number.isFinite(sourceObservedAt) || sourceObservedAt > now ||
+        now - sourceObservedAt > 24 * 60 * 60 * 1000) {
       throw new Error("BROWSER_LIBP2P_BOOTSTRAP_EXPIRED_OR_UNVERIFIED");
     }
     if (!runtimeReady || !probeReady || (!webTransportAvailable && !webSocketsAvailable)) {
       return {result:"FAILED",runtimeReady,probeReady,webTransportAvailable,webSocketsAvailable,reason:"BROWSER_LIBP2P_RUNTIME_UNAVAILABLE"};
     }
-    const now = Date.now();
-    const freshSeeds = (seeds.candidates || []).filter(candidate => {
-      if (!candidate.expiresAt) return true;
-      return Date.parse(candidate.expiresAt) > now && /^[a-f0-9]{64}$/.test(candidate.sourceReportSha256 || "");
-    });
-    const candidates = [...(bootstrap.candidates || []), ...freshSeeds];
+    const isFreshEvidenceCandidate = candidate =>
+      typeof candidate.peerId === "string" && typeof candidate.multiaddr === "string" &&
+      Number.isFinite(Date.parse(candidate.expiresAt)) && Date.parse(candidate.expiresAt) > now &&
+      candidate.sourceReportSha256 === bootstrap.source.reportSha256;
+    const freshBootstrapCandidates = bootstrap.candidates.filter(isFreshEvidenceCandidate);
+    const freshSeeds = (seeds.candidates || []).filter(isFreshEvidenceCandidate);
+    const candidates = [...freshBootstrapCandidates, ...freshSeeds];
     const uniqueCandidates = [...new Map(candidates.map(candidate => [candidate.peerId, candidate])).values()];
+    if (!uniqueCandidates.length) throw new Error("NO_FRESH_AUTHENTICATED_DISCOVERY_CANDIDATES");
     const report = await window.IAOGPTBrowserLibp2pProbe.probe(uniqueCandidates,{timeoutMs:45000});
     return {...report,source:bootstrap.source,expiresAt:bootstrap.expiresAt,seedCandidateCount:(seeds.candidates || []).length};
   });
