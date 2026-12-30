@@ -496,3 +496,17 @@ Refresh the six exact-head #471 workflows without rerunning or cancelling them. 
 ### Next exact action
 
 Inspect existing peer-card/address-exchange and identity-binding modules, then implement the smallest bounded operator-controlled signed peer-card export/import and explicit dial path only if no complete implementation exists. Require signature validation, expiry, replay resistance, canonical identity/transport binding, address bounds, and explicit local plus remote BASIC consent. Keep all default peer/bootstrap lists empty; discovery must never auto-enroll or grant capabilities. Add adversarial tests and run targeted plus full exact-head validation on the isolated PR branch. Do not claim global federation or remote replication until two independent persistent operators produce external signed evidence and successful source-loss recovery. Keep PR #472 draft; no paid infrastructure without explicit authorization.
+
+
+## Peer-card protocol inspection — 2026-12-30T19:22Z
+
+- Inspected the exact PR #472 branch implementation in `web/hostless-federation.js`, `web/iaogpt-gpt.js`, `omega/libp2p_discovery.py`, `omega/persistent_independent_peers.py`, and related tests.
+- A browser peer-card/offline pairing feature already exists; do not create a duplicate implementation.
+- Current browser `createPeerCard()` exports only `protocol`, `peerId`, and raw public key. `validatePeerCard()` checks protocol, field types, public-key-to-PeerID digest, and rejects self-identity. It does not currently verify a card signature, issued/expiry time, nonce/replay state, or signed address/transport binding.
+- The browser UI already has explicit operator actions to generate/copy a peer card, create an offline offer, accept an offer, and apply an answer. The subsequent data-channel handshake signs a challenge and carries the signed BASIC consent record; membership is not inferred from the peer card alone.
+- Existing libp2p path separately validates peer-bound multiaddrs and persistent independent peer records, but no signed peer-card envelope was found in the inspected files. The browser WebRTC peer card and libp2p address exchange are distinct paths and should not be conflated.
+- No code was changed in this inspection. PR #472 remains draft/open/unmerged at `e31c19461534d6b2d17b9d45991689f939fb67a3`.
+
+### Refined next exact action
+
+Harden the existing browser peer-card and offline offer/answer envelope rather than introducing a parallel protocol: sign canonical card/offer/answer bodies with the Ed25519 identity; add bounded issuance/expiry and nonce; verify signer-key-to-PeerID binding, recipient binding, expiry, and replay before applying SDP; persist consumed invitation nonces safely; retain the existing bilateral signed BASIC handshake as the only admission gate. Do not put private keys in cards, do not treat a card as consent or membership, and do not add mandatory peers/relays. Add tamper, expiry, replay, wrong-recipient, identity-substitution and valid round-trip tests. Separately evaluate whether a compatible signed address field belongs in the native libp2p peer-card path; never mix browser SDP with native multiaddrs. Keep changes isolated and preserve all unrelated workflows.
