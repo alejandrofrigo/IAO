@@ -143,6 +143,31 @@ def configure_runtime_consents(environ, *, basic_consent, replication_consent=Fa
             "memory_sync_consent": memory_sync_consent, "storage_quota_bytes": storage_quota_bytes}
 
 
+def configure_runtime_consents(environ, *, basic_consent, replication_consent=False, memory_sync_consent=False, storage_quota_bytes=0):
+    """BASIC membership never implies replication, memory sync or shard storage."""
+    if isinstance(storage_quota_bytes, bool) or not isinstance(storage_quota_bytes, int):
+        raise ValueError("STORAGE_QUOTA_MUST_BE_INTEGER")
+    if not 0 <= storage_quota_bytes <= (1 << 40):
+        raise ValueError("STORAGE_QUOTA_OUT_OF_RANGE")
+    if replication_consent and not basic_consent:
+        raise ValueError("REPLICATION_REQUIRES_BASIC_CONSENT")
+    if memory_sync_consent and not replication_consent:
+        raise ValueError("MEMORY_SYNC_REQUIRES_REPLICATION_CONSENT")
+    if storage_quota_bytes and not replication_consent:
+        raise ValueError("STORAGE_QUOTA_REQUIRES_REPLICATION_CONSENT")
+    environ["IAO_LIBP2P_FEDERATION_CONSENT"] = "true" if basic_consent else "false"
+    environ["IAO_LIBP2P_AUTO_ADMIT_BASIC"] = "true" if basic_consent else "false"
+    environ["IAO_LIBP2P_CONSENT"] = "true" if replication_consent else "false"
+    environ["IAO_FEDERATED_MEMORY_SYNC"] = "true" if memory_sync_consent else "false"
+    environ["IAO_EDGE_ADMISSION_ENABLED"] = "true" if storage_quota_bytes else "false"
+    environ["IAO_EDGE_REPLICATION_ENABLED"] = "true" if storage_quota_bytes else "false"
+    environ["IAO_EDGE_STORAGE_OFFER_BYTES"] = str(storage_quota_bytes)
+    if storage_quota_bytes:
+        environ["IAO_EDGE_STORAGE_QUOTA_BYTES"] = str(storage_quota_bytes)
+    return {"basic_consent": basic_consent, "replication_consent": replication_consent,
+            "memory_sync_consent": memory_sync_consent, "storage_quota_bytes": storage_quota_bytes}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -178,16 +203,24 @@ def main() -> int:
         help="separately authorize local shard storage up to this byte quota",
     )
     parser.add_argument(
+        "--replication-consent", action="store_true",
+        help="explicitly enable bilateral encrypted federation replication",
+    )
+    parser.add_argument(
+        "--memory-sync-consent", action="store_true",
+        help="separately authorize federated memory-event synchronization",
+    )
+    parser.add_argument(
+        "--storage-quota-bytes", type=int, default=0,
+        help="separately authorize local shard storage up to this byte quota",
+    )
+    parser.add_argument(
         "--consent", action="store_true",
         help="explicitly opt this local operator into base bilateral federation admission",
     )
     args = parser.parse_args()
     if args.genesis_only and args.run:
         parser.error("--genesis-only cannot be combined with --run")
-    if args.genesis_only:
-        record = initialize_local_genesis(args.state_dir)
-        print(json.dumps({"schema": "IAOGPT_GENESIS_SOLO_STARTUP_V1", "status": "AUTONOMOUS_READY", "peer_count": 0, "network_started": False, "genesis_id": record["genesis_id"], "identity_fingerprint": record["body"]["identity_fingerprint"]}, sort_keys=True, indent=2))
-        return 0
     if args.genesis_only and (args.replication_consent or args.memory_sync_consent or args.storage_quota_bytes):
         parser.error("--genesis-only cannot be combined with network capability consent")
     if args.replication_consent and not args.consent:
@@ -196,6 +229,12 @@ def main() -> int:
         parser.error("--memory-sync-consent requires --replication-consent")
     if args.storage_quota_bytes and not args.replication_consent:
         parser.error("--storage-quota-bytes requires --replication-consent")
+    if not 0 <= args.storage_quota_bytes <= (1 << 40):
+        parser.error("--storage-quota-bytes must be between 0 and 1099511627776")
+    if args.genesis_only:
+        record = initialize_local_genesis(args.state_dir)
+        print(json.dumps({"schema": "IAOGPT_GENESIS_SOLO_STARTUP_V1", "status": "AUTONOMOUS_READY", "peer_count": 0, "network_started": False, "genesis_id": record["genesis_id"], "identity_fingerprint": record["body"]["identity_fingerprint"]}, sort_keys=True, indent=2))
+        return 0
     if args.run and not args.consent:
         parser.error("--run requires --consent; no remote peer is enrolled unilaterally")
     report = preflight(args.state_dir, args.port, args.websocket_port)

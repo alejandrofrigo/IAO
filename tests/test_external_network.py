@@ -388,7 +388,7 @@ def test_tor_only_build_rejects_missing_tor_directories(tmp_path, monkeypatch):
         external_network.build_network(tmp_path / "state")
 
 
-def test_default_public_discovery_enables_github_and_libp2p_dht(
+def test_configured_public_discovery_enables_github_and_libp2p_dht(
     tmp_path, monkeypatch,
 ):
     """Production defaults search public GitHub leads and the open libp2p DHT."""
@@ -418,10 +418,9 @@ def test_default_public_discovery_enables_github_and_libp2p_dht(
         "local_p2p_inventory",
         "libp2p_kad_dht",
     ]
-    # The DHT adapter uses the replaceable public bootstrap set when no custom
-    # list is configured; bootstrap nodes are discovery routes, not authorities.
+    # A clean install has no bundled bootstrap peer IDs or endpoints.
     from omega.libp2p_discovery import DEFAULT_BOOTSTRAP
-    assert len(DEFAULT_BOOTSTRAP) >= 3
+    assert DEFAULT_BOOTSTRAP == ()
 
 
 def test_public_dht_adapter_passes_federation_node_to_native_handshake(
