@@ -716,3 +716,11 @@ Refresh the remaining exact-head PR #472 checks and inspect the native Linux ser
 - The archive's network-connectivity/online-bootstrap JSON files are historical dated snapshots, not current reachability evidence. Do not use them to claim a live mesh.
 - Exact-head checks as last refreshed: PR #472 had 12/16 workflows completed, all completed checks successful; CI, container build, GitHub Execution Node and peer distribution still active. PR #473 had 2/5 completed successfully (mobile browser integration and persistent worker), with CI, quality gate and container qualification active. No failures observed at that refresh.
 - The first-contact launcher PR does not remove the need for a persistent, participant-controlled runtime. The user is currently chatting from an Android browser; this chat has no authority to install software or start a persistent process on that device. Do not imply otherwise.
+
+
+## Fresh exact-head public discovery evidence — PR #472
+
+- Inspected public discovery artifact [18273160703](https://github.com/alejandrofrigo/IAO/actions/runs/52827555499/artifacts/18273160703) from run [52827555499](https://github.com/alejandrofrigo/IAO/actions/runs/52827555499), observed `2026-12-30T19:53:17Z`.
+- Result remains `BOOTSTRAP_UNAVAILABLE` / `NO_PEER_PATH`: no bootstrap attempt, zero routing peers, zero authenticated unique peers, zero connection probes, zero admitted peers, zero persisted new peers, zero relay candidates/reservations. NAT traversal services started (3/3), but AutoNAT is unknown and relay discovery has no candidates.
+- Manifest binds report SHA-256 `98cfcaa13f45f1243daec8baafd1329cbeabba9315a05799679a6ee3fa24e6a9` to workflow run `52827555499` and merge ref commit `bd76b99d8ca12dbe79804854dd4b18344c891029`.
+- This proves the discovery path currently has no route into the public network in the tested environment. It does not prove that the peer daemon cannot connect when given a valid, reachable operator-supplied multiaddr.
