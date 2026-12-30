@@ -4,6 +4,18 @@ This is the operator-owned runtime for joining the open libp2p network as an ind
 
 The Compose file is a convenience, not a Linux requirement. Docker Desktop / Compose can run it on compatible Windows, macOS, or Linux systems. The same daemon can also be run with Python 3.12+ and the repository's `p2p` extra on another compatible environment. Tor is an optional transport profile, not a prerequisite: the peer daemon starts and keeps its native libp2p paths active without the Tor sidecar. To add the bundled Tor route, start Compose with `--profile tor`; a Tor startup or health failure must not block direct TCP/QUIC/WebSocket or relay-based connectivity.
 
+## Connectivity and consensus limits
+
+No P2P protocol can guarantee a live route through every possible NAT, firewall, offline device, captive network, or administrative policy. Hole punching is an attempt, not a guarantee; when it cannot create a direct path, a reachable relay is required. TURN's IETF specification explicitly documents NAT combinations for which direct hole punching generally fails and requires a relay fallback. Large-scale libp2p measurements likewise report roughly 70% conditional hole-punch success after prerequisites are met, while a significant fraction of NAT peers do not obtain a relay reservation.
+
+The peer therefore attempts routes in bounded order: direct QUIC/TCP/WebSocket; NAT discovery and DCUtR; peer-bound Circuit Relay v2 routes through multiple independently operated relays; then locally enabled optional adapters such as Tor or browser transports. Every route is authenticated to the expected transport PeerID and application identity. A relay forwards encrypted traffic; it does not admit members, grant capabilities, or become a membership authority. Relay candidates and bootstrap peers are replaceable hints, not a single required coordinator. The first join still needs at least one reachable bootstrap, peer address, or out-of-band invitation; no network can be discovered from literally zero initial information.
+
+If every route is blocked or unavailable, the correct result is `NO_REACHABLE_ROUTE`, not a fabricated connection or membership. A successful transport connection is still only transport evidence. BASIC admission, signed application messages, durable replica receipts, and source-loss recovery remain separate gates.
+
+BFT safety and liveness must also be reported separately. Standard practical BFT protocols such as HotStuff assume partial synchrony for liveness; during an unbounded partition or fully asynchronous period, progress may pause even when safety is preserved. IAOGPT must expose stalled quorum/consensus as unavailable progress, not claim that a protocol can guarantee global progress under arbitrary partitions.
+
+References: [IETF RFC 8656 (TURN)](https://www.rfc-editor.org/rfc/rfc8656), [libp2p Circuit Relay](https://libp2p.io/docs/circuit-relay), [libp2p peer store and discovery](https://libp2p.io/docs/peers), [Fischer–Lynch–Paterson impossibility result](https://doi.org/10.1145/3149.214121), [HotStuff partial-synchrony model](https://arxiv.org/abs/1803.05069).
+
 ## Autonomous permissionless admission
 
 Starting this standalone peer runtime is the operator's opt-in to **base IAOGPT federation membership**. The runtime defaults to autonomous admission attempts: it discovers compatible peers, authenticates their independent Ed25519 identities, exchanges signed bilateral offers and acceptances, persists the local membership lease, and refreshes it without a central registry or human approval for each peer.
