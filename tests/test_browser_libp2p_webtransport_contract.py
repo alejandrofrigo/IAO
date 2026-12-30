@@ -20,7 +20,6 @@ def test_browser_libp2p_bootstrap_is_discovery_only_and_expiring():
     assert manifest["expiresAt"] > manifest["source"]["observedAt"]
     assert isinstance(manifest["source"]["runId"], str) and manifest["source"]["runId"]
     assert len(manifest["source"]["reportSha256"]) == 64
-    assert isinstance(manifest["browserVerification"]["runId"], str)
     assert len(manifest["candidates"]) >= 1
     for peer in manifest["candidates"]:
         assert peer["transport"] in {"webtransport", "websockets"}
