@@ -634,3 +634,11 @@ Wait for all latest-head checks to settle, especially Chromium A-B 52824475635. 
 ### Next exact action
 
 Wait for all checks on exact head `64b624d407928cf2ccf3a294d4dc7a1bc69e8f41` to settle. Inspect the browser E2E and Python/API failures first, then inspect all remaining jobs and artifacts. If the fixes pass, proceed to the next functional Genesis Mesh slice: exercise and harden native operator-supplied first-contact discovery/connection without bundled bootstrap peers, keeping local Genesis Solo independent of network availability. Do not merge until all required checks pass; do not use two-operator accreditation as a general development gate.
+
+
+### Exact-head validation progress refresh — 2026-12-30T19:41:55Z
+
+- Rechecked all check runs for PR #472 head `64b624d407928cf2ccf3a294d4dc7a1bc69e8f41`.
+- Current snapshot: 5 checks completed successfully (`test`, `build`, persistent deployment controller validation, peer package, and invitation contract); 17 checks in progress; 4 queued; 4 intentionally skipped. No failed check at this refresh. These are intermediate results, not a complete validation pass.
+- The Chromium A/B E2E, Python 3.12/3.13 suites, API contract, native P2P/Tor, public DHT discovery, and platform/runtime checks remain active or queued. Do not push another product commit until they settle.
+- Next: refresh the same exact-head checks, inspect any failures and the public-discovery artifact, then update this checkpoint with final results. Do not infer persistent global operation from CI jobs or ephemeral test peers.
