@@ -578,3 +578,19 @@ Inspect the browser test harness and add focused adversarial tests for the v2 in
 ### Next exact action
 
 Wait for native P2P/Tor run `52822279286` to complete without modifying the product branch. Then correct the browser test helper and signature construction on the existing PR #472 branch, strengthen wrong-recipient and identity-substitution cases, run one complete validation pass on the resulting exact head, and inspect all artifacts. Keep PR #472 draft until the full required validation is complete. Do not claim global federation, remote replication, or continuous runtime without independent operator evidence.
+
+## Browser invitation test correction — 2026-12-30
+
+- Reconciled live PR #472: head 43813b199acfdd30dedc0243d9a55499d8becef9; the native P2P/Tor run 52822279286 completed successfully. Previous validation set still included browser E2E failure and multiple cancelled checks, so it was not a complete pass.
+- Corrected tests/browser-federation-e2e.mjs on the existing PR branch in commit 7fad13fe104251439011c8de6775ac68c15545d7:
+  - Removed the malformed regex-based base64url helper that caused ReferenceError: g is not defined.
+  - Wrong-recipient envelope is now re-signed by the actual sender's Ed25519 private key after changing the recipient, so this is a validly signed wrong-recipient case rather than merely a tampered signature.
+  - Added public-key substitution rejection test.
+  - Expired envelope is now re-signed by the original sender with the same domain-separated canonical JSON serialization as production (IAOGPT_OFFLINE_INVITATION_V2 plus literal backslash-n).
+- Fetched the updated file back and inspected the corrected test block. No production implementation code changed in this step.
+- New exact-head validation has started. Chromium A-B workflow is 52824475635; Python 3.12/3.13, quality/validate, native P2P/Tor, mobile, Termux, package/build and other checks are queued/in progress. A duplicate event also created an older workflow set; do not count queued/in-progress checks as passes and do not push any further product-branch commits while these runs are active.
+- PR #472 remains open, draft, and unmerged. main remains 484aaee3b343cd963682174ae67ed6c23c57ada8. No merge or deployment was performed.
+- No independent remote operators, live global federation, or durable remote replica have been accredited.
+
+### Next exact action
+Wait for all latest-head checks to settle, especially Chromium A-B 52824475635. Inspect logs and artifacts for every failure and verify exact SHA association. Do not make another product-branch write until the complete current validation set finishes. If any defect is found, fix only that defect and then run one full clean validation pass. Keep PR #472 draft until required validations pass.
