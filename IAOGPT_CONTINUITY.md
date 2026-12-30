@@ -291,3 +291,12 @@ Inspect PR #470's complete diff and exact-head checks, then inspect the newly ex
 ### Next exact action
 
 Refresh PR #471's exact-head checks and cross-runner E2E. Inspect both peer logs and verifier artifacts. Confirm that `closeWrite()` allows the inbound handler to receive the complete request and the initiator to receive the signed hello response; then require bilateral libp2p authentication, signed application exchange and artifact transfer. If a new failure occurs, use its first explicit event/reason before changing code. Keep the stacked PRs draft and do not claim durable replication, independent-operator accreditation, or production. Preserve all active main workflows.
+
+
+## IAOGPT resume refresh — 2026-12-30T17:00Z
+
+- Re-read this continuity file before resuming; fetched current GitHub PR metadata and branch state.
+- `main` remains `484aaee3b343cd963682174ae67ed6c23c57ada8`.
+- PR #471 remains open/draft, head `c6c97b9f28665d51aa4598fc0c6fa2a07a71ee02`, base `5f592154c39b7f76777552d46583e6e9e59a18aa`, merged=false. It remains stacked on #470 and is not merged.
+- Exact-head check refresh for `c6c97b9f28665d51aa4598fc0c6fa2a07a71ee02`: all 16 checks remain queued/pending; no completed check result and no fresh cross-runner peer proof yet. Run snapshots: 52794391807=queued, 52794391891=queued, 52794391864=queued, 52794391823=queued, 52794392007=queued, 52794391853=queued, 52794339614=queued, 52794339721=queued, 52794339629=pending, 52794339590=pending.
+- No workflow was cancelled, restarted, or modified. No PR was merged. Keep waiting for exact-head validation; inspect both peer artifacts and verifier once E2E executes. Do not infer that the half-close fix works until the signed libp2p request/response handshake is observed.
