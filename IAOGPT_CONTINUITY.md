@@ -221,3 +221,12 @@ Continue polling [run 52766118521](https://github.com/alejandrofrigo/IAO/actions
 ### Next exact action
 
 Refresh PR #470's checks and the newly triggered browser federation E2E. Inspect the newly emitted `PEER_MESSAGE_REJECTED`, `LIBP2P_RELAY_ADDRESS_RECEIVED`, `LIBP2P_RELAY_DIAL_STARTED`, and `LIBP2P_RELAY_DIALED` events. Use the first missing event or explicit rejection reason to isolate the actual fault, then implement a functional fix on a further isolated branch. Do not merge PR #470, #469, or #465 yet. Even a successful cross-runner CI proof must leave independent-operator accreditation and durable replication ungranted until persistent externally controlled runtimes and restart/source-loss recovery are demonstrated.
+
+
+### Diagnostic PR #470 live validation refresh — 2026-12-30T14:17:56.465Z
+
+- PR #470 remains open/draft at head `5f592154c39b7f76777552d46583e6e9e59a18aa`, based on PR #469's branch. No merge performed.
+- Fresh browser federation E2E [52768131567](https://github.com/alejandrofrigo/IAO/actions/runs/52768131567) is active on this exact head. At refresh, relay-candidate probe, local model inference, and local Chromium A/B jobs were still running; independent-peer jobs are gated on the fresh relay probe and have not started yet.
+- Fresh CI [52768131430](https://github.com/alejandrofrigo/IAO/actions/runs/52768131430), mobile integration [52768131495](https://github.com/alejandrofrigo/IAO/actions/runs/52768131495), quality gate [52768131453](https://github.com/alejandrofrigo/IAO/actions/runs/52768131453), and container qualification [52768131420](https://github.com/alejandrofrigo/IAO/actions/runs/52768131420) were in progress. Persistent worker contract [52768131416](https://github.com/alejandrofrigo/IAO/actions/runs/52768131416) passed.
+- Mainline scheduled public P2P discovery run [52768080277](https://github.com/alejandrofrigo/IAO/actions/runs/52768080277) remains in progress and was not interrupted.
+- Next: await fresh E2E peer artifacts; the diagnostic instrumentation should now expose whether remote relay address receipt occurs, whether the relay dial begins, and the exact rejection/dial failure reason if it does not.
