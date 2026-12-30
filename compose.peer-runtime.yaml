@@ -3,6 +3,7 @@
 # the existing Tor/self-evolution deployment. It needs no API or CI runner.
 services:
   peer-tor:
+    profiles: ["tor"]
     build:
       context: .
       dockerfile: Dockerfile.peer-tor
@@ -60,9 +61,6 @@ services:
     volumes:
       - peer-state:/var/lib/iao
       - peer-tor-state:/var/lib/tor:ro
-    depends_on:
-      peer-tor:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import json,pathlib,sys,time; p=pathlib.Path('/var/lib/iao/federation/libp2p/federation-report.json'); d=json.loads(p.read_text()) if p.is_file() else {}; sys.exit(0 if d.get('schema')=='IAOGPT_LIBP2P_FEDERATION_V1' and time.time()-p.stat().st_mtime<900 else 1)"]
       interval: 60s
