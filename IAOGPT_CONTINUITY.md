@@ -657,3 +657,19 @@ Wait for all checks on exact head `64b624d407928cf2ccf3a294d4dc7a1bc69e8f41` to 
   - sovereign continuous cycle [18270903325](https://github.com/alejandrofrigo/IAO/actions/runs/52825824215/artifacts/18270903325), SHA-256 `19a42bc3fb84796ec3a2313a5aec6a13c104ac3f5c6dd00ea00b6a15e86581e9`.
 - Workflow success proves the scheduled discovery procedure and evidence packaging ran, not that a durable global IAOGPT mesh or remote replica exists. The hosted runner was ephemeral. Next inspect manifest contents and distinguish DHT reachable peers, authenticated peers, and IAOGPT-admitted peers.
 - The next functional work after browser E2E validation is to improve actual peer-independent network bootstrap and discovery semantics, not to expand accreditation tests. No general two-operator gate.
+
+
+## Genesis Mesh urgent operational reconciliation — 2026-12-30T19:46Z
+
+- Re-read the live continuity file and reconciled PR #472 at exact head `e5b082a61795a0d4d7bf53149c0a2e1500483f33`. PR #472 remains draft/open/unmerged, based directly on main `484aaee3b343cd963682174ae67ed6c23c57ada8`.
+- Exact-head workflows now show concrete progress:
+  - Browser federation A/B run [52826112619](https://github.com/alejandrofrigo/IAO/actions/runs/52826112619) completed successfully; job log ends `IAOGPT_BROWSER_AB_E2E_PASS`; evidence artifact [18271198582](https://github.com/alejandrofrigo/IAO/actions/runs/52826112619/artifacts/18271198582), ZIP SHA-256 `e9dddfe2823612e91fa9722f1b7c7120db19947214f595d8000e4ad33853db30`. This is an ephemeral isolated browser A/B test, not persistent global operation.
+  - Native P2P/Tor run [52826112731](https://github.com/alejandrofrigo/IAO/actions/runs/52826112731): Tor/Python job passed; P2P federation job passed all six targeted test modules (68 tests passed) and compiled `tools/iao_libp2p_federation_node.py`; Rust edge daemon job still building the standalone Linux node and packaging artifact.
+  - Public discovery run [52826112675](https://github.com/alejandrofrigo/IAO/actions/runs/52826112675) completed successfully on this exact head. Artifacts: public discovery [18270993475](https://github.com/alejandrofrigo/IAO/actions/runs/52826112675/artifacts/18270993475), signed replication cycle [18271976314](https://github.com/alejandrofrigo/IAO/actions/runs/52826112675/artifacts/18271976314), continuous cycle [18270029898](https://github.com/alejandrofrigo/IAO/actions/runs/52826112675/artifacts/18270029898). Artifact existence is not proof of admitted peers or durable remote replication; inspect manifest contents before making stage claims.
+  - IAO CI Python 3.12/3.13 complete suites still in progress; container qualification and GitHub Execution Node also in progress. Quality gate, mobile browser integration, self-review, portable peer package, persistent-worker contract, native transport interoperability, and public discovery workflows completed successfully.
+- PR #471 remains draft and stacked on PR #470; no merge or product write was made. No mainline commit or active workflow was altered.
+- No persistent Genesis Mesh runtime was started by these CI workflows. The remaining real-world prerequisite is a runtime process kept alive on a participant-controlled device/environment; hosted GitHub runners are temporary and cannot be represented as that runtime. Do not silently enroll a host, spend money, or claim production.
+
+### Next exact action
+
+Refresh the remaining exact-head PR #472 checks and inspect the native Linux server-node artifact and public discovery manifest. If all required checks pass, assess merge readiness without merging a draft or bypassing protection. In parallel, prepare a user-controlled, no-cost Genesis Solo launch path that can be started on a participant device with explicit local consent; do not claim global federation until an actual runtime is observed.
