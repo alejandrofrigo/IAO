@@ -98,3 +98,34 @@ The repository already contains `omega/continuity.py`, a local crash-recovery jo
 ### Next exact action
 
 Trace the #460 mobile identity-state failure end to end: inspect the API implementation of `/v1/operator/session/status`, the root/device bootstrap and login state transitions, and the browser gate logic. Determine whether the test is stale or the authorization-state mapping is wrong; fix only the actual cause on an isolated branch, preserve all existing workflows, and require the mobile test plus the full relevant quality checks to pass. Then update this checkpoint with exact commit/run evidence. Do not enable device binding merely to satisfy a test.
+
+
+## Implementation update — 2026-12-30T14:06:12.371Z
+
+### Browser federation regression traced and isolated
+
+- Re-ran the failed mobile integration job from PR #460's workflow run [52602331760](https://github.com/alejandrofrigo/IAO/actions/runs/52602331760), job [163317348443](https://github.com/alejandrofrigo/IAO/actions/runs/52602331760/job/163317348443). The rerun failed in `test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding`: the Ed25519 identity and signed BASIC consent existed, but the persisted `invitation-state` record was absent. This is a distinct failure from the earlier run's operator-identity test failure at line 210.
+- PR #465 contains a recovery fix that reconstructs/persists `invitation-state` from an already-valid signed consent. However, #465's mobile test passed while its real cross-runner relay tests and verifier failed.
+- PR #465 run [52657449619](https://github.com/alejandrofrigo/IAO/actions/runs/52657449619): Chromium A/B, mobile browser, local model inference and relay-candidate probe passed; both independent-peer jobs failed, and verifier reported `EXPECTED_TWO_CROSS_RUNNER_PEERS:0`. The peer logs show relay reservations and signed relay-address exchange succeeded, but control-protocol dialing then reported `LIBP2P_RELAY_DIAL_FAILED: The stream has been reset`, with STUN binding timeouts also observed. This does not prove successful cross-runner federation.
+- Inspected `web/hostless-federation.js` at PR #465 head. Both `node.handle` callbacks used `async (stream, connection) =>`, but the official js-libp2p `Libp2p.handle` API passes a single object containing `stream`, `connection` and `protocol`. The repository's pinned browser runtime is `libp2p@3.6.2`. References: https://libp2p.github.io/js-libp2p/interfaces/_libp2p_interface.Libp2p.html and https://libp2p.github.io/js-libp2p/interfaces/_libp2p_interface.StreamHandlerOptions.html.
+- This API mismatch is consistent with the observed handler failure: the positional `connection` argument is undefined, so the inbound handler can throw while reading `connection.remotePeer`, resetting the stream. Treat this as a strongly supported root-cause hypothesis pending the new E2E result, not as a confirmed fix yet.
+
+### New isolated correction PR
+
+- Created draft PR #469: https://github.com/alejandrofrigo/IAO/pull/469
+- Base: PR #465 branch `fix/browser-libp2p-encrypters-and-consent-recovery`, head commit `ceed6f65b1164960fecd7ce7d928a289d8678b8e`.
+- Changed exactly:
+  - `web/hostless-federation.js`: both control and binary handlers now use `async ({ stream, connection }) =>`.
+  - `tests/test_browser_libp2p_webtransport_contract.py`: contract now requires exactly two object-destructuring handlers and rejects the obsolete positional callback.
+- The new branch files were fetched back and checked: two updated runtime handlers, zero obsolete runtime handlers; contract assertion present.
+- Validation started on the exact PR #469 head:
+  - Browser federation A/B E2E run [52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521): relay-candidate probe, local inference and Chromium A/B were running at checkpoint time.
+  - Mobile browser run [52766118739](https://github.com/alejandrofrigo/IAO/actions/runs/52766118739): running.
+  - Quality gate [52766118619](https://github.com/alejandrofrigo/IAO/actions/runs/52766118619): queued.
+  - Container qualification [52766118971](https://github.com/alejandrofrigo/IAO/actions/runs/52766118971): running.
+  - Python CI [52766118610](https://github.com/alejandrofrigo/IAO/actions/runs/52766118610): running.
+- PR #469 remains draft. Do not merge it or #465 until the cross-runner A/B test and verifier produce two independently authenticated peer records, the mobile suite passes, and all required checks pass.
+
+### Next exact action
+
+Refresh PR #469's checks and run [52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521). If the A/B relay authentication and artifact verifier pass, inspect their artifacts for distinct PeerIDs, bilateral signed BASIC consent, and signed application exchange before updating any accreditation. If they fail, read both peer logs and verifier diagnostics, isolate the next protocol defect, and keep both PRs draft. Do not claim admission, durable replication or production from this relay-handshake fix alone.
