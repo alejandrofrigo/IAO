@@ -49,8 +49,9 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     assert "async (stream, connection) =>" not in hostless
     assert "sendLibp2pStreamChunks" in hostless
     assert "stream.send(" in hostless
-    assert "stream.close()" in hostless
-    assert "stream.closeWrite()" not in hostless
+    helper = hostless.split("const sendLibp2pStreamChunks", 1)[1].split("};", 1)[0]
+    assert "await stream.closeWrite()" in helper
+    assert "stream.close()" not in helper
     assert "stream.sink(" not in hostless
     assert "stream.source" not in hostless
     assert "window.IAOGPTBrowserLibp2pProbe" in probe
@@ -375,3 +376,13 @@ def test_cross_runner_relay_failures_are_observable_in_browser_peer_logs():
     assert 'state: "LIBP2P_RELAY_ADDRESS_RECEIVED"' in hostless
     assert 'state: "LIBP2P_RELAY_DIAL_STARTED"' in hostless
     assert 'state: "LIBP2P_RELAY_DIALED"' in hostless
+
+
+def test_libp2p_control_stream_half_closes_write_side_and_keeps_response_readable():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    helper = hostless.split("const sendLibp2pStreamChunks", 1)[1].split("};", 1)[0]
+    dial = hostless.split("async acceptLibp2pRelayAddress", 1)[1].split("async sendLibp2pPacket", 1)[0]
+    assert "await stream.closeWrite()" in helper
+    assert "stream.close()" not in helper
+    assert "for await (const chunk of stream)" in dial
+    assert "LIBP2P_REMOTE_HELLO_MISSING" in dial
