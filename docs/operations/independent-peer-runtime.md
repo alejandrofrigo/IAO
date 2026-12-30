@@ -2,7 +2,19 @@
 
 This is the operator-owned runtime for joining the open libp2p network as an independent IAOGPT peer. It runs the peer daemon directly, keeps its own identity and SQLite/DHT state on a persistent volume, and does not depend on the IAOGPT API, GitHub Actions, Cloudflare, Render, or a shared database.
 
-The Compose file is a convenience, not a Linux requirement. Docker Desktop / Compose can run it on compatible Windows, macOS, or Linux systems. The same daemon can also be run with Python 3.12+ and the repository's `p2p` extra on another compatible environment.
+The Compose file is a convenience, not a Linux requirement. Docker Desktop / Compose can run it on compatible Windows, macOS, or Linux systems. The same daemon can also be run with Python 3.12+ and the repository's `p2p` extra on another compatible environment. Tor is an optional transport profile, not a prerequisite: the peer daemon starts and keeps its native libp2p paths active without the Tor sidecar. To add the bundled Tor route, start Compose with `--profile tor`; a Tor startup or health failure must not block direct TCP/QUIC/WebSocket or relay-based connectivity.
+
+## Connectivity and consensus limits
+
+No P2P protocol can guarantee a live route through every possible NAT, firewall, offline device, captive network, or administrative policy. Hole punching is an attempt, not a guarantee; when it cannot create a direct path, a reachable relay is required. TURN's IETF specification explicitly documents NAT combinations for which direct hole punching generally fails and requires a relay fallback. Large-scale libp2p measurements likewise report roughly 70% conditional hole-punch success after prerequisites are met, while a significant fraction of NAT peers do not obtain a relay reservation.
+
+The peer therefore attempts routes in bounded order: direct QUIC/TCP/WebSocket; NAT discovery and DCUtR; peer-bound Circuit Relay v2 routes through multiple independently operated relays; then locally enabled optional adapters such as Tor or browser transports. Every route is authenticated to the expected transport PeerID and application identity. A relay forwards encrypted traffic; it does not admit members, grant capabilities, or become a membership authority. Relay candidates and bootstrap peers are replaceable hints, not a single required coordinator. The first join still needs at least one reachable bootstrap, peer address, or out-of-band invitation; no network can be discovered from literally zero initial information.
+
+If every route is blocked or unavailable, the correct result is `NO_REACHABLE_ROUTE`, not a fabricated connection or membership. A successful transport connection is still only transport evidence. BASIC admission, signed application messages, durable replica receipts, and source-loss recovery remain separate gates.
+
+BFT safety and liveness must also be reported separately. Standard practical BFT protocols such as HotStuff assume partial synchrony for liveness; during an unbounded partition or fully asynchronous period, progress may pause even when safety is preserved. IAOGPT must expose stalled quorum/consensus as unavailable progress, not claim that a protocol can guarantee global progress under arbitrary partitions.
+
+References: [IETF RFC 8656 (TURN)](https://www.rfc-editor.org/rfc/rfc8656), [libp2p Circuit Relay](https://libp2p.io/docs/circuit-relay), [libp2p peer store and discovery](https://libp2p.io/docs/peers), [Fischer–Lynch–Paterson impossibility result](https://doi.org/10.1145/3149.214121), [HotStuff partial-synchrony model](https://arxiv.org/abs/1803.05069).
 
 ## Autonomous permissionless admission
 
@@ -47,7 +59,7 @@ The runtime can optionally ingest a bounded candidate batch produced by an exter
 
 Each cycle validates the feed schema, successful source-run provenance, commit format, and 48-hour freshness. A persistent digest cursor prevents repeated imports. Candidates enter the local SQLite evidence inbox and are dialled only through the existing IAOGPT protocol. The feed cannot admit a peer, create consent, grant a capability, or authorize storage. Both peers must still complete the bilateral Ed25519 offer/acceptance exchange.
 
-The feed is only a transitional discovery hint and is not contacted by default. Native libp2p DHT discovery, persisted-peer reconnection, admission, messaging, and replication must continue when GitHub is unavailable or the feed is disabled. GitHub is not a membership authority, discovery prerequisite, or replication data plane. The runtime report exposes the feed import status separately from native DHT and onion discovery.
+The feed is only a transitional discovery hint and is not contacted by default. Native libp2p DHT discovery, persisted-peer reconnection, admission, messaging, and replication must continue when GitHub is unavailable or the feed is disabled. GitHub is not a membership authority, discovery prerequisite, or replication data plane. The separate legacy GitHub repository-search discovery loop is also disabled by default; it requires the explicit local setting `IAO_FEDERATION_GITHUB_DISCOVERY_ENABLED=true` and only supplies unverified candidate hints. The runtime report exposes auxiliary-feed status separately from native DHT and onion discovery.
 
 Every well-formed discovered endpoint is retained as a CANDIDATE, even when its advertised protocol-compatibility hint is false or unknown. IAOGPT attempts the public federation publication/handshake negotiation instead of silently filtering the peer out. A peer that exposes a compatible signed IAOGPT publication with explicit consent and answers the fresh Ed25519 nonce challenge is automatically admitted at BASIC with only the mutually supported READ_ONLY capabilities (and no extra grant by default). Unsupported, unreachable, unsigned, or non-consenting peers remain quarantined candidates with a recorded reason. Discovery is treated as willingness to be found and contacted for negotiation; it is not treated as permission to grant storage, compute, private-data access, remote execution, or any capability the peer did not explicitly sign for.
 
@@ -59,7 +71,7 @@ docker compose -f compose.peer-runtime.yaml ps
 docker compose -f compose.peer-runtime.yaml logs --tail=100 p2p-node
 ```
 
-The node listens on TCP port 4001. For direct public reachability, the operator's network must permit inbound TCP 4001 and forward it to this runtime when behind NAT. A host that cannot accept inbound connections may still make outbound discovery attempts, but it is not counted as a reliably reachable public peer until another operator can connect to it.
+The node listens on TCP port 4001 and exposes QUIC/UDP 4001 and WebSocket/TCP 4002. Tor is not started by default. To include the bundled Tor route, use `docker compose --profile tor -f compose.peer-runtime.yaml up -d --build`; the P2P daemon does not depend on the Tor container's health. For direct public reachability, the operator's network must permit the selected inbound transport and forward it to this runtime when behind NAT. A host that cannot accept inbound connections may still make outbound discovery attempts, but it is not counted as a reliably reachable public peer until another operator can connect to it or a verified relay route is active.
 
 The named volume `iaogpt-peer-runtime-state` stores the libp2p identity, application Ed25519 identity, encryption key, admission ledger, durable replication journal, shard database, recovery proofs, and DHT state. Do not copy one operator's volume or private keys to another machine: each independent operator must generate and retain a distinct identity.
 

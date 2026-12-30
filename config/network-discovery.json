@@ -1,6 +1,6 @@
 {
   "github": {
-    "enabled": true
+    "enabled": false
   },
   "libp2p": {
     "enabled": true

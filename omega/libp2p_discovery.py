@@ -325,11 +325,29 @@ def multi_transport_candidate_addresses(
                 or not all(32 < ord(char) < 127 for char in address)):
             continue
         family = classify_multiaddr_transport(address)
-        priority = {"quic": 0, "tcp": 1, "websocket": 2}.get(family)
+        priority = {"quic": 0, "tcp": 1, "websocket": 2, "circuit_relay": 3}.get(family)
         if priority is None:
             continue
         parts = address.strip("/").split("/")
-        if "p2p" in parts:
+        if family == "circuit_relay":
+            # Circuit addresses bind two identities: the relay PeerID and the
+            # destination PeerID. Never collapse or substitute either one.
+            if not valid_peer or parts.count("p2p-circuit") != 1:
+                continue
+            circuit_index = parts.index("p2p-circuit")
+            if (circuit_index < 2 or parts[circuit_index - 2] != "p2p"
+                    or not parts[circuit_index - 1]):
+                continue
+            if parts.count("p2p") == 1 and circuit_index == len(parts) - 1:
+                candidate = address.rstrip("/") + "/p2p/" + peer_id
+            elif (parts.count("p2p") == 2
+                    and parts[circuit_index + 1:] == ["p2p", peer_id]):
+                candidate = address
+            else:
+                continue
+            if candidate.count("/p2p/") != 2:
+                continue
+        elif "p2p" in parts:
             if len(parts) < 2 or parts.count("p2p") != 1 or parts[-2] != "p2p" or not parts[-1]:
                 continue
             if valid_peer and parts[-1] != peer_id:
@@ -347,6 +365,8 @@ def multi_transport_candidate_addresses(
                 ("/ws/" in candidate or candidate.endswith("/ws") or
                  "/wss/" in candidate or candidate.endswith("/wss"))):
             continue
+        if family == "circuit_relay" and "/p2p-circuit/" not in candidate:
+            continue
         # DHT addresses are untrusted input. Never probe private, loopback,
         # link-local, malformed, or peer-ID-conflicting destinations.
         from omega.libp2p_federation import is_public_dialable_multiaddr
@@ -355,7 +375,16 @@ def multi_transport_candidate_addresses(
             continue
         if candidate not in [value for _, value in candidates]:
             candidates.append((priority, candidate))
-    return [value for _, value in sorted(candidates, key=lambda item: (item[0], item[1]))][:8]
+    ordered = [value for _, value in sorted(candidates, key=lambda item: (item[0], item[1]))]
+    # Preserve at least one relay fallback when a peer advertises one, even
+    # when its DHT record contains many direct addresses.
+    relay_routes = [value for priority, value in sorted(candidates, key=lambda item: (item[0], item[1]))
+                    if priority == 3]
+    direct_routes = [value for priority, value in sorted(candidates, key=lambda item: (item[0], item[1]))
+                     if priority < 3]
+    if relay_routes and len(direct_routes) >= 8:
+        return direct_routes[:7] + relay_routes[:1]
+    return ordered[:8]
 
 
 def select_multi_transport_probe_candidates(

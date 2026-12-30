@@ -54,3 +54,19 @@ def test_standalone_compose_exposes_tcp_quic_and_websocket_ports():
     assert ':4001:4001/tcp\"' in compose
     assert ':4001:4001/udp\"' in compose
     assert ':4002:4002/tcp\"' in compose
+
+
+def test_tor_is_an_optional_profile_and_does_not_gate_the_peer_daemon():
+    root = Path(__file__).resolve().parents[1]
+    compose = (root / "compose.peer-runtime.yaml").read_text(encoding="utf-8")
+    tor_service = compose.split("  peer-tor:", 1)[1].split("\n  p2p-node:", 1)[0]
+    assert 'profiles: ["tor"]' in tor_service
+    assert "depends_on:\n      peer-tor:" not in compose
+
+
+def test_github_discovery_is_disabled_in_the_default_network_profile():
+    import json
+    root = Path(__file__).resolve().parents[1]
+    config = json.loads((root / "config" / "network-discovery.json").read_text(encoding="utf-8"))
+    assert config["github"]["enabled"] is False
+    assert config["libp2p"]["enabled"] is True

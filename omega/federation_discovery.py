@@ -22,6 +22,13 @@ QUERIES = (
     '"iao federation" protocol',
 )
 
+def github_discovery_enabled() -> bool:
+    """GitHub repository search is optional and disabled in sovereign defaults."""
+    return os.environ.get("IAO_FEDERATION_GITHUB_DISCOVERY_ENABLED", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
 MANIFEST_PATHS = (
     ".well-known/iao-federation.json",
     "iao-federation.json",
@@ -153,6 +160,13 @@ def _inspect_repo(repo, state):
 def discover_once(state_dir):
     state = Path(state_dir)
     totals = {"queries": 0, "repositories": 0, "errors": 0}
+    if not github_discovery_enabled():
+        _append(state, {
+            "event": "DISCOVERY_SOURCE_DISABLED",
+            "source": "github_public_repository_search",
+            "reason": "EXPLICIT_OPT_IN_REQUIRED",
+        })
+        return {**totals, "status": "DISABLED_BY_DEFAULT"}
 
     _append(state, {
         "event": "DISCOVERY_CYCLE_STARTED",
@@ -200,6 +214,14 @@ def discover_once(state_dir):
 def run_forever(state_dir):
     state = Path(state_dir)
     state.mkdir(parents=True, exist_ok=True)
+    if not github_discovery_enabled():
+        _append(state, {
+            "event": "DISCOVERY_SOURCE_DISABLED",
+            "source": "github_public_repository_search",
+            "reason": "EXPLICIT_OPT_IN_REQUIRED",
+        })
+        print("IAO_FEDERATION_GITHUB_DISCOVERY_DISABLED", flush=True)
+        return
     lock_path = state / "federation-discovery.lock"
     lock_file = open(lock_path, "a")
 
