@@ -1,11 +1,14 @@
 """Peer-independent Genesis initialization for IAOGPT."""
 from __future__ import annotations
-import base64, hashlib, json, os
+import base64
+import hashlib
+import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from .federation_identity import load_or_create_key
 
 SCHEMA = "IAOGPT_GENESIS_MESH_V1"
