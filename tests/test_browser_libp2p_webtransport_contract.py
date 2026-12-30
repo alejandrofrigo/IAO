@@ -366,3 +366,12 @@ def test_libp2p_federation_can_start_and_exchange_relay_addresses_without_nostr_
     assert "this.authenticatedPeers.has(peerId)" in accept
     assert "this.libp2pCandidates.find(item =>" not in accept
     assert "this.nostrDiscoveredPeers.has(peerId)" not in accept
+
+
+def test_cross_runner_relay_failures_are_observable_in_browser_peer_logs():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert 'state: "PEER_MESSAGE_REJECTED"' in hostless
+    assert 'state: "PEER_BINARY_MESSAGE_REJECTED"' in hostless
+    assert 'state: "LIBP2P_RELAY_ADDRESS_RECEIVED"' in hostless
+    assert 'state: "LIBP2P_RELAY_DIAL_STARTED"' in hostless
+    assert 'state: "LIBP2P_RELAY_DIALED"' in hostless

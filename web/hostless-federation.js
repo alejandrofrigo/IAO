@@ -549,6 +549,11 @@
         throw new Error("LIBP2P_RELAY_ADDRESS_SIGNATURE_INVALID");
       }
       const body = record.body;
+      this.onStatus({
+        state: "LIBP2P_RELAY_ADDRESS_RECEIVED", peerId,
+        libp2pPeerId: body?.libp2pPeerId || null,
+        relayPeerId: body?.relayPeerId || null
+      });
       const suffix = "/p2p-circuit/p2p/" + body.libp2pPeerId;
       const relayBase = typeof body.multiaddr === "string" && body.multiaddr.endsWith(suffix)
         ? body.multiaddr.slice(0, -suffix.length)
@@ -577,6 +582,7 @@
       let selectedAddress = null;
       for (const dialAddress of dialAddresses) {
         try {
+          this.onStatus({ state: "LIBP2P_RELAY_DIAL_STARTED", peerId, dialAddress });
           connection = await dialWithTimeout(this.libp2pNode, window.IAOGPT_LIBP2P_BROWSER.multiaddr(dialAddress), 20000, "LIBP2P_REMOTE_RELAY_DIAL_TIMEOUT");
           selectedAddress = dialAddress;
           break;
@@ -587,6 +593,11 @@
       if (!connection) throw new Error("LIBP2P_CIRCUIT_RELAY_DIAL_FAILED");
       if (connection.remotePeer.toString() !== body.libp2pPeerId) throw new Error("LIBP2P_REMOTE_PEER_ID_MISMATCH");
       this.libp2pPeerIds.set(peerId, connection.remotePeer);
+      this.onStatus({
+        state: "LIBP2P_RELAY_DIALED", peerId,
+        libp2pPeerId: connection.remotePeer.toString(),
+        address: selectedAddress
+      });
       const signedHello = await this.createSignedHello(peerId);
       const stream = await withTimeout(this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true }), 15000, "LIBP2P_HELLO_STREAM_TIMEOUT");
       await sendLibp2pStreamChunks(stream, [encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))], 10000, "LIBP2P_HELLO_SEND_TIMEOUT");
@@ -823,8 +834,15 @@
       };
       channel.binaryType = "arraybuffer";
       channel.onmessage = event => {
-        if (typeof event.data === "string") this.receive(peerId, channel, event.data).catch(() => {});
-        else this.receiveBinary(peerId, channel, event.data).catch(() => {});
+        if (typeof event.data === "string") {
+          this.receive(peerId, channel, event.data).catch(error => this.onStatus({
+            state: "PEER_MESSAGE_REJECTED", peerId, reason: error?.message || String(error)
+          }));
+        } else {
+          this.receiveBinary(peerId, channel, event.data).catch(error => this.onStatus({
+            state: "PEER_BINARY_MESSAGE_REJECTED", peerId, reason: error?.message || String(error)
+          }));
+        }
       };
       channel.onclose = () => {
         this.lastSyncRequests.delete(peerId);
