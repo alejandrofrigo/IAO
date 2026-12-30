@@ -285,3 +285,35 @@ def test_multi_transport_probe_selection_keeps_peer_diversity_and_bounded_fallba
             "/ip4/1.2.3.4/tcp/4001/p2p/" + peer_a,
         ]),
     ]
+
+
+def test_multi_transport_candidate_addresses_preserves_relay_and_destination_peer_ids():
+    from omega.libp2p_discovery import multi_transport_candidate_addresses
+
+    relay = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    target = "QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb"
+    route_without_target = f"/ip4/8.8.8.8/tcp/4001/p2p/{relay}/p2p-circuit"
+    route_with_target = route_without_target + f"/p2p/{target}"
+
+    assert multi_transport_candidate_addresses(
+        [route_without_target], peer_id=target,
+    ) == [route_with_target]
+    assert multi_transport_candidate_addresses(
+        [route_with_target], peer_id=target,
+    ) == [route_with_target]
+    assert multi_transport_candidate_addresses(
+        [route_with_target], peer_id=relay,
+    ) == []
+
+
+def test_multi_transport_probe_keeps_one_relay_fallback_after_many_direct_routes():
+    from omega.libp2p_discovery import multi_transport_candidate_addresses
+
+    relay = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    target = "QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb"
+    direct = [f"/ip4/8.8.8.{index}/tcp/4001/p2p/{target}" for index in range(1, 10)]
+    relay_route = f"/ip4/1.1.1.1/tcp/4001/p2p/{relay}/p2p-circuit/p2p/{target}"
+
+    selected = multi_transport_candidate_addresses(direct + [relay_route], peer_id=target)
+    assert len(selected) == 8
+    assert relay_route in selected
