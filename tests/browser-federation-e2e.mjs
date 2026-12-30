@@ -195,7 +195,7 @@ try {
   tampered.body.description.sdp += "tampered";
   const tamperRejected = await offlinePeers[1].page.evaluate(async value => {
     try { await window.__offlineNode.acceptOfflineOffer(value); return false; }
-    catch (error) { return error.message === "OFFLINE_INVITATION_INVALID_OR_EXPIRED"; }
+    catch (error) { return error.message === "OFFLINE_INVITATION_SIGNATURE_INVALID"; }
   }, tampered);
   if (!tamperRejected) throw new Error("OFFLINE_INVITATION_TAMPER_NOT_REJECTED");
   const wrongRecipient = await offlinePeers[0].page.evaluate(async (value, recipient) => {
