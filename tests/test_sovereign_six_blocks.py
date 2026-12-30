@@ -69,3 +69,13 @@ def test_unverified_evidence_never_counts_as_ready():
     result = evaluate_six_blocks(report)
     assert "signed_decisions" in result.rejected["consensus_governance"]
     assert "consensus_governance" in result.incomplete_blocks
+
+
+def test_timezone_naive_evidence_timestamp_is_rejected():
+    report = complete_report()
+    report["evidence"]["p2p_federation"]["public_reachability"] = envelope(
+        observed_at="2026-12-30T08:00:00"
+    )
+    result = evaluate_six_blocks(report)
+    assert "public_reachability" in result.rejected["p2p_federation"]
+    assert "p2p_federation" in result.incomplete_blocks

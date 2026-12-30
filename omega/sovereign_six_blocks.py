@@ -83,8 +83,12 @@ def _valid_evidence(item: Any) -> bool:
     if not _SHA256.fullmatch(digest):
         return False
     try:
-        datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+        parsed_timestamp = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
     except ValueError:
+        return False
+    # Evidence timestamps must identify an absolute instant. Naive datetimes
+    # depend on the verifier's local timezone and are not reproducible.
+    if parsed_timestamp.tzinfo is None or parsed_timestamp.utcoffset() is None:
         return False
     return True
 
