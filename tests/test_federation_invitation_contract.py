@@ -122,3 +122,28 @@ def test_browser_federation_peers_must_present_signed_basic_consent():
     assert "mutualSignedConsent: true" in e2e
     assert "MUTUAL_SIGNED_CONSENT_EVIDENCE_INVALID" in e2e
     assert "localHandshakeValid" in e2e
+
+
+def test_offline_web_rtc_invitations_are_signed_recipient_bound_and_replay_protected():
+    transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert 'protocol: "iaogpt-offline-invitation-v2"' in transport
+    assert 'IAOGPT_OFFLINE_INVITATION_V2\\n' in transport
+    assert 'body.to !== this.peerId' in transport
+    assert 'body.expiresAt <= now' in transport
+    assert 'body.expiresAt - body.issuedAt > 10 * 60 * 1000' in transport
+    assert 'body.replyTo !== expectedReplyTo' in transport
+    assert 'objectStore(SEEN).add({' in transport
+    assert 'OFFLINE_INVITATION_REPLAY' in transport
+    assert 'this.pendingInvitations.set(peerId, invitation.body.nonce)' in transport
+    assert 'signInvitation("answer", peerId, pc.localDescription, body.nonce)' in transport
+    assert 'this.pendingInvitations.delete(peerId)' in transport
+    assert 'this.authenticatedPeers.add(peerId)' in transport
+    assert 'SIGNED_FEDERATION_CONSENT_INVALID' in transport
+
+
+def test_browser_e2e_exercises_offline_invitation_tampering_and_persistent_replay():
+    e2e = (ROOT / "tests" / "browser-federation-e2e.mjs").read_text(encoding="utf-8")
+    assert "OFFLINE_INVITATION_TAMPER_NOT_REJECTED" in e2e
+    assert "OFFLINE_INVITATION_WRONG_RECIPIENT_NOT_REJECTED" in e2e
+    assert "OFFLINE_INVITATION_REPLAY_NOT_REJECTED" in e2e
+    assert "OFFLINE_INVITATION_REPLAY_AFTER_RESTART_NOT_REJECTED" in e2e
