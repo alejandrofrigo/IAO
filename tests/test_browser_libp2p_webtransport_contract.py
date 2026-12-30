@@ -316,3 +316,16 @@ def test_circuit_relay_allows_only_bounded_federation_control_streams():
     assert 'dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true })' in hostless
     assert 'dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation-binary/1.0.0")' in hostless
     assert "LIBP2P_FEDERATION_FRAME_TOO_LARGE" in hostless
+
+def test_simultaneous_relay_dials_wait_for_verified_peer_binding_and_ignore_nostr_self_echoes():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    nostr = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    control_handler = hostless.split('await node.handle("/iaogpt/federation/1.0.0"', 1)[1].split(
+        'await node.handle("/iaogpt/federation-binary/1.0.0"', 1
+    )[0]
+    assert "const bindingDeadline = Date.now() + 10000" in control_handler
+    assert "this.libp2pPeerBindings.get(remoteLibp2pPeerId)" in control_handler
+    assert "this.nostrDiscoveredPeers.has(peerId)" in control_handler
+    assert "LIBP2P_PEER_BINDING_NOT_VERIFIED" in control_handler
+    assert "event.pubkey === this.pubkey" in nostr
+    assert "NOSTR_SELF_ECHO_IGNORED" in nostr
