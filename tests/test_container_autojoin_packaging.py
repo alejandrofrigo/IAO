@@ -64,4 +64,4 @@ def test_public_shell_and_api_image_package_only_the_new_chat_entrypoint():
     assert '"./index.html"' not in service_worker
     assert '"./iaogpt-gpt.html"' in service_worker
     assert '"./p2p-artifact-transfer.js"' in service_worker
-    assert 'CACHE_PREFIX + "v17"' in service_worker
+    assert 'CACHE_PREFIX + "v18"' in service_worker
