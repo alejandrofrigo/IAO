@@ -523,3 +523,18 @@ Harden the existing browser peer-card and offline offer/answer envelope rather t
 ### Next implementation unit
 
 Harden the browser's existing offline invitation envelope first, because its manual first-contact path is already wired into the product. Add a signed, expiring, recipient-bound envelope and durable nonce replay claim without changing the existing BASIC consent handshake. Then add a separate native invitation schema only if a real operator-driven libp2p first-contact path requires it. Test valid exchange, tampering, expiry, wrong recipient, replay after browser restart, and ensure invitation alone never creates membership or capabilities. Maintain zero mandatory bootstrap peers and keep PR #472 separate until checks and review are complete.
+
+
+## Signed browser invitation implementation — 2026-12-30
+
+- Reconciled the live PR #472 and re-read this checkpoint before continuing. PR #472 remains draft/open/unmerged at head `e31c19461534d6b2d17b9d45991689f939fb67a3`; `main` base SHA remains `484aaee3b343cd963682174ae67ed6c23c57ada8`. All 15 workflow runs associated with the previous exact head were completed successfully; this new implementation commit has not yet been validated.
+- Updated only `web/hostless-federation.js` on the existing PR #472 branch. New commit: `fbf26e67c3a1a7ffb5811a4d6c93fdc0eb1947a0`; file blob: `8fe80e3bc0b81b54002e56b53d9e7f14d9b5ce96`.
+- The existing manual WebRTC invitation path now creates version-2 Ed25519-signed envelopes. The signed canonical body binds protocol, offer/answer kind, sender PeerID, recipient PeerID, issuance/expiry, a 192-bit random nonce, reply-to offer nonce, and SDP description. Signature input is domain-separated with `IAOGPT_OFFLINE_INVITATION_V2`.
+- Verification checks signature, public-key-derived sender identity, intended recipient, kind, time bounds (10-minute maximum lifetime, 30-second future skew), and answer-to-offer nonce binding. A nonce is atomically claimed in the existing IndexedDB `seen` object store using unique `add`; duplicate claims reject as replay. No private key is exported in an invitation.
+- The existing signed bilateral BASIC consent handshake remains unchanged and is still the only admission gate. Invitation validation does not itself enroll a peer or grant capabilities. Native libp2p peer records remain a separate protocol.
+- Validation limitation: no targeted browser contract or adversarial runtime tests have yet been added or run for the new envelope. The previous green workflow results apply only to the previous head and must not be attributed to this new commit. The branch needs targeted tests for round trip, tampering, expiry, wrong recipient, identity substitution, replay across reload, and no membership/capability before any merge decision.
+- No independent remote peer, durable remote replica, or source-loss recovery is established by this code change. No main branch change or merge was made.
+
+### Next exact action
+
+Inspect the browser test harness and add focused adversarial tests for the v2 invitation envelope, including IndexedDB replay persistence across a fresh instance. Run the focused tests and all PR #472 workflows on the new exact head; inspect results and artifacts before changing any accreditation. Keep PR #472 draft until validation and review are complete.
