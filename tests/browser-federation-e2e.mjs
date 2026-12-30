@@ -150,9 +150,9 @@ try {
     channel.send(packet);
   }, peers[1].peerId);
   await new Promise(resolve => setTimeout(resolve, 500));
-  const duplicateCount = await peers[1].page.evaluate(id => window.__events.filter(e => e.type === "message" && e.message.id === id).length, first.id);
+  const duplicateCount = await peers[1].page.evaluate(({ id }) => window.__events.filter(e => e.type === "message" && e.message.id === id).length, { id: first.id });
   if (duplicateCount !== 1) throw new Error("REPLAY_DUPLICATED_DELIVERY:" + duplicateCount);
-  await peers[0].page.evaluate(id => window.__node.peers.get(id).close(), peers[1].peerId);
+  await peers[0].page.evaluate(({ id }) => window.__node.peers.get(id).close(), { id: peers[1].peerId });
   await waitFor(events => events[0].some(e => e.type === "status" && e.status.state === "PEER_DISCONNECTED"), "DISCONNECT");
   // Reconnection is initiated autonomously by deterministic peer identity ordering.
   await waitFor(events => events[0].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2 &&
@@ -198,7 +198,7 @@ try {
     catch (error) { return error.message === "OFFLINE_INVITATION_SIGNATURE_INVALID"; }
   }, tampered);
   if (!tamperRejected) throw new Error("OFFLINE_INVITATION_TAMPER_NOT_REJECTED");
-  const wrongRecipient = await offlinePeers[0].page.evaluate(async (value, recipient) => {
+  const wrongRecipient = await offlinePeers[0].page.evaluate(async ({ value, recipient }) => {
     const envelope = structuredClone(value);
     envelope.body.to = recipient;
     envelope.signature = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign(
@@ -206,7 +206,7 @@ try {
       new TextEncoder().encode("IAOGPT_OFFLINE_INVITATION_V2\\n" + JSON.stringify(envelope.body))
     )))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
     return envelope;
-  }, offer, offlinePeers[0].peerId);
+  }, { value: offer, recipient: offlinePeers[0].peerId });
   const wrongRecipientRejected = await offlinePeers[1].page.evaluate(async value => {
     try { await window.__offlineNode.acceptOfflineOffer(value); return false; }
     catch (error) { return error.message === "OFFLINE_INVITATION_INVALID_OR_EXPIRED"; }
