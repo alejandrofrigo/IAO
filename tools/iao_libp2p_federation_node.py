@@ -197,7 +197,7 @@ PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().low
 REMOTE_TASK_EXECUTION_OPT_IN = os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "").strip().lower() in {"1", "true", "yes", "on"}
 
 def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
-    """Merge operator-supplied bootstrap peers with public defaults safely.
+    """Read only operator-supplied bootstrap peers; no peer addresses are bundled.
 
     IAO_LIBP2P_BOOTSTRAP_PEERS is a JSON array of libp2p multiaddrs. Entries
     are bounded and syntax-screened by the shared discovery validator; invalid

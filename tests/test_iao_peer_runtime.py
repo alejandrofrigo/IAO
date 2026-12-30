@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import tools.iao_peer_runtime as peer_runtime
 
 
@@ -81,3 +83,64 @@ def test_genesis_solo_cli_is_an_offline_mode():
     assert '"--genesis-only"' in source
     assert "initialize_local_genesis(args.state_dir)" in source
     assert '"network_started": False' in source
+
+
+def test_genesis_solo_initializes_offline_with_zero_peers_and_reuses_peer_identity(tmp_path):
+    first = peer_runtime.initialize_local_genesis(tmp_path / "peer-state")
+    second = peer_runtime.initialize_local_genesis(tmp_path / "peer-state")
+    assert first == second
+    assert first["body"]["peer_count"] == 0
+    assert first["body"]["bootstrap_required"] is False
+    assert (tmp_path / "peer-state" / "genesis.json").is_file()
+    assert (tmp_path / "peer-state" / "federation-node-ed25519.key").is_file()
+
+
+def test_genesis_solo_cli_is_an_offline_mode():
+    import inspect
+    source = inspect.getsource(peer_runtime.main)
+    assert '"--genesis-only"' in source
+    assert "initialize_local_genesis(args.state_dir)" in source
+    assert '"network_started": False' in source
+
+
+def test_basic_membership_does_not_enable_replication_memory_or_storage():
+    env = {}
+    report = peer_runtime.configure_runtime_consents(env, basic_consent=True)
+    assert report["basic_consent"] is True
+    assert report["replication_consent"] is False
+    assert env["IAO_LIBP2P_FEDERATION_CONSENT"] == "true"
+    assert env["IAO_LIBP2P_CONSENT"] == "false"
+    assert env["IAO_FEDERATED_MEMORY_SYNC"] == "false"
+    assert env["IAO_EDGE_STORAGE_OFFER_BYTES"] == "0"
+
+
+def test_replication_scopes_require_separate_explicit_consent():
+    with pytest.raises(ValueError, match="REPLICATION_REQUIRES_BASIC_CONSENT"):
+        peer_runtime.configure_runtime_consents({}, basic_consent=False, replication_consent=True)
+    with pytest.raises(ValueError, match="MEMORY_SYNC_REQUIRES_REPLICATION_CONSENT"):
+        peer_runtime.configure_runtime_consents({}, basic_consent=True, memory_sync_consent=True)
+    with pytest.raises(ValueError, match="STORAGE_QUOTA_REQUIRES_REPLICATION_CONSENT"):
+        peer_runtime.configure_runtime_consents({}, basic_consent=True, storage_quota_bytes=1024)
+
+
+def test_replication_and_storage_scopes_are_configured_only_when_requested():
+    env = {}
+    report = peer_runtime.configure_runtime_consents(
+        env, basic_consent=True, replication_consent=True,
+        memory_sync_consent=True, storage_quota_bytes=2 * 1024 * 1024,
+    )
+    assert report["replication_consent"] is True
+    assert report["memory_sync_consent"] is True
+    assert report["storage_quota_bytes"] == 2 * 1024 * 1024
+    assert env["IAO_LIBP2P_CONSENT"] == "true"
+    assert env["IAO_FEDERATED_MEMORY_SYNC"] == "true"
+    assert env["IAO_EDGE_ADMISSION_ENABLED"] == "true"
+    assert env["IAO_EDGE_REPLICATION_ENABLED"] == "true"
+    assert env["IAO_EDGE_STORAGE_OFFER_BYTES"] == str(2 * 1024 * 1024)
+
+
+def test_replication_storage_quota_is_bounded_and_integer_only():
+    with pytest.raises(ValueError, match="STORAGE_QUOTA_MUST_BE_INTEGER"):
+        peer_runtime.configure_runtime_consents({}, basic_consent=True, replication_consent=True, storage_quota_bytes=True)
+    with pytest.raises(ValueError, match="STORAGE_QUOTA_OUT_OF_RANGE"):
+        peer_runtime.configure_runtime_consents({}, basic_consent=True, replication_consent=True, storage_quota_bytes=(1 << 40) + 1)

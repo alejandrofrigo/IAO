@@ -22,18 +22,26 @@ TOOLS = ROOT / "tools"
 def configure_first_contact_environment(
     environ: MutableMapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Enable this node's outbound federation consent unless explicitly denied.
+    """Enable only local BASIC membership consent unless explicitly denied.
 
     This is consent for the local process only. It cannot grant consent for
     remote peers, enable remote storage, or bypass signed bilateral admission.
     An explicit IAO_LIBP2P_CONSENT=false remains authoritative.
     """
     target = os.environ if environ is None else environ
-    target.setdefault("IAO_LIBP2P_CONSENT", "1")
+    target.setdefault("IAO_LIBP2P_FEDERATION_CONSENT", "1")
+    target.setdefault("IAO_LIBP2P_AUTO_ADMIT_BASIC", "1")
+    target.setdefault("IAO_LIBP2P_CONSENT", "0")
     target.setdefault("IAO_STATE_DIR", str(Path.home() / ".iao"))
+    local_values = {
+        target.get("IAO_LIBP2P_FEDERATION_CONSENT", ""),
+        target.get("IAO_LIBP2P_CONSENT", ""),
+    }
     return {
-        "local_federation_consent": target.get("IAO_LIBP2P_CONSENT", "").strip().lower()
-        in {"1", "true", "yes", "on"},
+        "local_federation_consent": any(
+            value.strip().lower() in {"1", "true", "yes", "on"}
+            for value in local_values
+        ),
         "remote_consent_assumed": False,
         "remote_code_execution": False,
         "central_coordinator": False,

@@ -16,7 +16,9 @@ def test_first_contact_enables_only_local_federation_consent():
     env = {}
     policy = bootstrap.configure_first_contact_environment(env)
 
-    assert env["IAO_LIBP2P_CONSENT"] == "1"
+    assert env["IAO_LIBP2P_FEDERATION_CONSENT"] == "1"
+    assert env["IAO_LIBP2P_AUTO_ADMIT_BASIC"] == "1"
+    assert env["IAO_LIBP2P_CONSENT"] == "0"
     assert policy["local_federation_consent"] is True
     assert policy["remote_consent_assumed"] is False
     assert policy["remote_code_execution"] is False
@@ -24,9 +26,10 @@ def test_first_contact_enables_only_local_federation_consent():
 
 
 def test_explicit_local_opt_out_is_preserved():
-    env = {"IAO_LIBP2P_CONSENT": "false"}
+    env = {"IAO_LIBP2P_FEDERATION_CONSENT": "false", "IAO_LIBP2P_CONSENT": "false"}
     policy = bootstrap.configure_first_contact_environment(env)
 
+    assert env["IAO_LIBP2P_FEDERATION_CONSENT"] == "false"
     assert env["IAO_LIBP2P_CONSENT"] == "false"
     assert policy["local_federation_consent"] is False
     assert policy["remote_consent_assumed"] is False
@@ -47,6 +50,14 @@ def test_explicit_state_directory_is_preserved():
 def test_explicit_local_opt_in_spellings_are_accepted():
     for value in ("1", "true", "yes", "on", "TRUE"):
         policy = bootstrap.configure_first_contact_environment(
-            {"IAO_LIBP2P_CONSENT": value}
+            {"IAO_LIBP2P_FEDERATION_CONSENT": value}
         )
         assert policy["local_federation_consent"] is True
+
+
+def test_first_contact_never_enables_replication_or_storage_by_default():
+    env = {}
+    bootstrap.configure_first_contact_environment(env)
+    assert env["IAO_LIBP2P_CONSENT"] == "0"
+    assert env.get("IAO_EDGE_ADMISSION_ENABLED") is None
+    assert env.get("IAO_EDGE_REPLICATION_ENABLED") is None

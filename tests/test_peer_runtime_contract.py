@@ -43,9 +43,11 @@ def test_standalone_runtime_automatically_joins_with_least_privilege():
 
 def test_peer_launcher_consent_is_basic_only_and_never_enables_privileged_scopes():
     launcher = (ROOT / "tools/iao_peer_runtime.py").read_text(encoding="utf-8")
-    assert 'os.environ["IAO_LIBP2P_FEDERATION_CONSENT"] = "true"' in launcher
-    assert 'os.environ["IAO_LIBP2P_AUTO_ADMIT_BASIC"] = "true"' in launcher
-    assert 'os.environ["IAO_LIBP2P_CONSENT"] = "false"' in launcher
+    assert "def configure_runtime_consents(" in launcher
+    assert 'environ["IAO_LIBP2P_CONSENT"] = "true" if replication_consent else "false"' in launcher
+    assert '"--replication-consent"' in launcher
+    assert '"--memory-sync-consent"' in launcher
+    assert '"--storage-quota-bytes"' in launcher
 
 
 def test_production_peer_enables_replication_without_auto_offering_storage():
@@ -90,3 +92,9 @@ def test_clean_install_has_no_preconfigured_bootstrap_peer_ids():
     discovery = (ROOT / "omega/libp2p_discovery.py").read_text(encoding="utf-8")
     assert "DEFAULT_BOOTSTRAP: tuple[str, ...] = ()" in discovery
     assert "bootstrap.libp2p.io/p2p/" not in discovery
+
+
+def test_first_contact_launcher_defaults_to_basic_membership_only():
+    launcher = (ROOT / "tools/start_iaogpt_mesh.py").read_text(encoding="utf-8")
+    assert 'target.setdefault("IAO_LIBP2P_FEDERATION_CONSENT", "1")' in launcher
+    assert 'target.setdefault("IAO_LIBP2P_CONSENT", "0")' in launcher

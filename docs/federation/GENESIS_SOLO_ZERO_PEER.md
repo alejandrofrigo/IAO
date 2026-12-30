@@ -66,3 +66,18 @@ Tests cover zero-peer startup, idempotence, signature/tamper detection, and
 symlink rejection. Runtime, model availability, browser persistence,
 cross-device networking, independent operators, and global reachability remain
 separate acceptance gates.
+
+
+## Explicit runtime scopes
+
+- BASIC P2P membership only: `python tools/iao_peer_runtime.py --run --consent`
+- Encrypted federation event replication: add `--replication-consent`.
+- Federated memory synchronization: add `--memory-sync-consent` as a separate opt-in.
+- Hosting encrypted shards: add `--storage-quota-bytes N` with a positive byte quota.
+
+Each broader scope requires BASIC consent and replication consent where applicable.
+BASIC consent alone never grants memory, storage, compute, relay hosting, device
+control or private-data access. No shard-storage quota is offered by default.
+An optional out-of-band peer multiaddr can be supplied in
+`IAO_LIBP2P_BOOTSTRAP_PEERS`; no peer address is bundled or required for
+Genesis Solo startup.
