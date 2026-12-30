@@ -145,3 +145,35 @@ Refresh PR #469's checks and run [52766118521](https://github.com/alejandrofrigo
   - Container build and API/worker identity tests: [run 52766118971](https://github.com/alejandrofrigo/IAO/actions/runs/52766118971).
 - The independent-peer verifier has not run yet; it is gated on both peer jobs. No cross-runner success can be claimed at this time.
 - Next: refresh these same runs; inspect both peer logs and verifier artifact once produced. Keep PR #469 draft and do not merge parent #465 until the cross-runner proof and all required checks are green.
+
+
+## IAOGPT resume — PR #469 artifact inspection — 2026-12-30T14:10:32.558Z
+
+### Live state reconciliation
+
+- `main` remains `484aaee3b343cd963682174ae67ed6c23c57ada8`; latest commits query shows no movement on main after that SHA.
+- PR #469 remains draft/open at head `ceed6f65b1164960fecd7ce7d928a289d8678b8e`, based on PR #465 branch `fix/browser-libp2p-encrypters-and-consent-recovery`.
+- PR #465 remains open, not draft, and unmerged. PR #464/#468 remain draft and stacked. No merges or changes to main were made.
+- Exact PR #469 validation:
+  - Python 3.12 and 3.13 both passed: [run 52766118610](https://github.com/alejandrofrigo/IAO/actions/runs/52766118610).
+  - Container qualification passed: [run 52766118971](https://github.com/alejandrofrigo/IAO/actions/runs/52766118971).
+  - Mobile Chromium identity flow passed on the pull_request run: [run 52766118739](https://github.com/alejandrofrigo/IAO/actions/runs/52766118739).
+  - Quality gate passed: [run 52766118619](https://github.com/alejandrofrigo/IAO/actions/runs/52766118619).
+  - Persistent worker contract passed: [run 52766118600](https://github.com/alejandrofrigo/IAO/actions/runs/52766118600).
+  - The push-triggered mobile run [52766102100](https://github.com/alejandrofrigo/IAO/actions/runs/52766102100) failed, while the PR-triggered mobile run passed. Preserve this distinction; do not hide the push failure or conflate it with the PR validation result.
+  - Browser federation run [52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521) remains in progress because its two independent-peer jobs are still running. At refresh: peer A job `163319572357` is in its global discovery/Circuit Relay v2 E2E step; peer B job `163319572430` is still installing Chromium. The verifier job is gated on both peer jobs and has not yet been scheduled.
+- Inspected relay-probe artifact [18246498181](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521): result PASS for a public relay-candidate probe; it established one relay reservation and a WebRTC relay address on a discovered public peer, while the second candidate did not establish a reservation. The artifact explicitly says `discoveryOnly=true`, `enrollmentPerformed=false`, and `applicationMessagesSent=false`; this is not a federation membership or application-exchange result.
+- Inspected local browser A/B artifact [18246787564](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521): summary says PASS, two distinct browser peer IDs, mutual signed handshake and consent, signed message, 90 KB P2P artifact transfer with matching SHA-256, and reconnect/replay checks. It used out-of-band peer-card and offer/answer exchange within a single runner, so it is a local A/B integration test, not proof of two independent Internet operators. Peer telemetry reports browser storage persistence `persisted=false` in this environment; therefore do not promote its local restart/recovery assertions into independent durable remote replication.
+- The relay-probe and local A/B artifacts were downloaded and inspected. No artifact from the two independent cross-runner peers exists yet.
+
+### Current evidence ladder
+
+- Public relay candidate observed and one relay reservation established: yes, via the probe artifact; no federation admission.
+- Local browser peers authenticated with bilateral signed BASIC consent: yes, in the same-runner A/B test.
+- Signed application message and 90 KB transfer: yes, local A/B only.
+- Two independent cross-runner operators exchanging signed application messages: pending; E2E jobs still running.
+- Independent durable remote replica and recovery after origin loss: not established.
+
+### Next exact action
+
+Refresh [run 52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521) and its peer jobs. When both complete, inspect their per-peer artifacts and the verifier artifact. Require distinct peer identities, successful cross-runner connection, bilateral signed consent, signed application message exchange and artifact integrity before reporting cross-runner federation. If the verifier fails, inspect the peer logs and fix the next actual protocol defect on an isolated branch. Keep PR #469 and #465 unmerged until cross-runner evidence and required checks are complete. Do not claim durable replication without persistent remote storage across independent restarts and retrieval after origin loss.
