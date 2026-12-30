@@ -410,8 +410,8 @@
         })(), 15000, "LIBP2P_INBOUND_CONTROL_STREAM_TIMEOUT");
         const remoteLibp2pPeerId = connection.remotePeer.toString();
         // The remote peer can dial immediately after receiving our relay address,
-        // before its own signed relay-address event reaches us over Nostr. Keep
-        // this bounded control stream open briefly for that authenticated binding
+        // before its own signed relay-address event reaches us over the authenticated
+        // peer channel. Keep this bounded control stream open for that binding
         // instead of resetting a legitimate simultaneous cross-dial.
         const bindingDeadline = Date.now() + 10000;
         let peerId = null;
@@ -553,8 +553,13 @@
       const relayBase = typeof body.multiaddr === "string" && body.multiaddr.endsWith(suffix)
         ? body.multiaddr.slice(0, -suffix.length)
         : "";
-      if (body.from !== peerId || body.expiresAt <= Date.now() ||
-          typeof body.libp2pPeerId !== "string" || !relayBase ||
+      const now = Date.now();
+      if (body.from !== peerId || !Number.isSafeInteger(body.createdAt) ||
+          !Number.isSafeInteger(body.expiresAt) || body.createdAt > now + 60000 ||
+          body.expiresAt <= now || body.expiresAt <= body.createdAt ||
+          body.expiresAt - body.createdAt > 180000 ||
+          typeof body.libp2pPeerId !== "string" || !body.libp2pPeerId ||
+          typeof body.relayPeerId !== "string" || !body.relayPeerId || !relayBase ||
           !body.multiaddr.includes("/p2p/" + body.relayPeerId + "/p2p-circuit/p2p/")) {
         throw new Error("LIBP2P_RELAY_ADDRESS_INVALID");
       }
