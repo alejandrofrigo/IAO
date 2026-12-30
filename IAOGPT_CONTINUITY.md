@@ -385,3 +385,19 @@ Refresh the six exact-head #471 workflows without rerunning or cancelling them. 
 - No workflows were cancelled, restarted, or duplicated; no PR was merged; no source or product deployment was changed. Preserve these exact runs and continue polling them.
 - Current truthful product status remains: public GitHub Pages chat is available as a hosted mirror; no independently retrievable IPFS app/model origin, two externally operated accredited peers, durable remote replica, or source-loss recovery has been proven. Do not represent IAOGPT as already 100% decentralized in production.
 - Next action: refresh these same six runs; when jobs start/finish, inspect both peer logs and verifier artifacts. Only then proceed with fixes/integration. After validation, remove the mandatory Hugging Face model-origin fallback by distributing signed content-addressed app/model artifacts through multiple independent providers, then prove retrieval after provider loss. No paid resources without explicit authorization.
+
+
+## Genesis Solo implementation update — 2026-12-30T18:29Z
+
+- Re-read this checkpoint and reconciled live repository state before acting.
+- Current product main remains `484aaee3b343cd963682174ae67ed6c23c57ada8`.
+- PR #471 is still open/draft/unmerged at head `ebdfe36862f58f3e4f5b59de80fcbe234cde4fd5`. Its browser E2E run [52811259885](https://github.com/alejandrofrigo/IAO/actions/runs/52811259885) is still in progress: local browser/model/probe jobs passed, while independent-peer A/B jobs were running. Container/API run [52811260003](https://github.com/alejandrofrigo/IAO/actions/runs/52811260003) is also in progress. Do not cancel, restart, or supersede these runs.
+- Created isolated branch `feat/genesis-solo-zero-peer-20261230` from current main and draft PR #472: https://github.com/alejandrofrigo/IAO/pull/472
+- PR #472 head: `e1ee10c84b74c340645757247387165bbab475c9`. It adds:
+  - `omega/genesis_mesh.py`: local Ed25519 genesis creation, self-verifying signed canonical record, idempotent zero-peer startup, local state permissions and symlink/tamper checks.
+  - `tests/test_genesis_mesh.py`: five focused tests for zero-peer startup, idempotence, signature tampering, record tampering and symlink rejection.
+  - `docs/federation/GENESIS_SOLO_ZERO_PEER.md`: scope and explicit limits.
+- This is a real code proposal, not yet merged or runtime-validated. PR #472 exact-head workflows were triggered and are queued/pending; run IDs include CI [52813095458](https://github.com/alejandrofrigo/IAO/actions/runs/52813095458), quality [52813095272](https://github.com/alejandrofrigo/IAO/actions/runs/52813095272), container [52813095208](https://github.com/alejandrofrigo/IAO/actions/runs/52813095208), and mobile [52813095390](https://github.com/alejandrofrigo/IAO/actions/runs/52813095390). No PR #472 test result is claimed yet.
+- PR #472 is intentionally separate from the stacked #471 transport work and based directly on main; it does not update main or merge anything.
+- Scope limitation: Genesis Solo creates a local sovereign genesis and proves zero-peer initialization only. It does not itself provide local model inference, global discovery, connected peers, remote replication, or global federation. Those remain separate gates.
+- Next action: inspect PR #472 checks and fix any test/runtime failures on that branch; concurrently preserve and inspect the already-running PR #471 peer E2E and container jobs. Do not merge either PR until all applicable checks and evidence are reviewed.
