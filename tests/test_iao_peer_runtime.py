@@ -149,3 +149,27 @@ def test_replication_storage_quota_is_bounded_and_integer_only():
         peer_runtime.configure_runtime_consents({}, basic_consent=True, replication_consent=True, storage_quota_bytes=True)
     with pytest.raises(ValueError, match="STORAGE_QUOTA_OUT_OF_RANGE"):
         peer_runtime.configure_runtime_consents({}, basic_consent=True, replication_consent=True, storage_quota_bytes=(1 << 40) + 1)
+
+
+def test_operator_bootstrap_routes_are_optional_and_replaceable():
+    env = {}
+    assert peer_runtime.configure_bootstrap_peers(env, []) == []
+    assert "IAO_LIBP2P_BOOTSTRAP_PEERS" not in env
+
+
+def test_operator_bootstrap_routes_are_validated_and_serialized():
+    env = {}
+    with pytest.raises(ValueError, match="BOOTSTRAP_MULTIADDR_INVALID"):
+        peer_runtime.configure_bootstrap_peers(env, ["not-a-multiaddr"])
+    route = "/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWJ7v4ExamplePeerIdentity"
+    configured = peer_runtime.configure_bootstrap_peers(env, [route])
+    assert configured == [route]
+    assert json.loads(env["IAO_LIBP2P_BOOTSTRAP_PEERS"]) == [route]
+
+
+def test_bootstrap_peer_cli_is_repeatable_and_documented(monkeypatch, capsys):
+    monkeypatch.setattr(peer_runtime.sys, "argv", ["iao_peer_runtime.py", "--help"])
+    with pytest.raises(SystemExit) as error:
+        peer_runtime.main()
+    assert error.value.code == 0
+    assert "--bootstrap-peer MULTIADDR" in capsys.readouterr().out
