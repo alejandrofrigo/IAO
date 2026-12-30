@@ -615,3 +615,22 @@ Wait for all latest-head checks to settle, especially Chromium A-B 52824475635. 
 - Source inspection of `web/hostless-federation.js` shows tampered signatures are rejected with `OFFLINE_INVITATION_SIGNATURE_INVALID`; test line 198 currently returns true only for `OFFLINE_INVITATION_INVALID_OR_EXPIRED`. Therefore the observed failure is a test expectation mismatch, not evidence that tampering was accepted. Correct the assertion to require the signature-invalid error (and optionally explicitly assert the error code), while preserving a separate malformed/expired case. The wrong-recipient and expiry tests also currently only accept `OFFLINE_INVITATION_INVALID_OR_EXPIRED`, consistent with their pre-signature structural/time guards.
 - No product branch write was made during this inspection. Do not modify PR #472 until the remaining exact-head workflows settle, to avoid automatic concurrency cancellations. Then correct only the test assertion and run a clean full validation pass.
 - No independent remote operator, global federation, durable remote replica, or source-loss recovery is accredited.
+
+
+## Genesis Solo invitation-test correction — 2026-12-30T19:42Z
+
+- Reconciled PR #472 live: open/draft/unmerged; base main SHA remains `484aaee3b343cd963682174ae67ed6c23c57ada8`.
+- Product branch head advanced to `64b624d407928cf2ccf3a294d4dc7a1bc69e8f41` in two narrow commits:
+  - `fd4815c0d47f7adab672ba85edeb4fa127a8a90c`: changed the tampered invitation E2E assertion to require the production error `OFFLINE_INVITATION_SIGNATURE_INVALID`. The previous test only accepted `OFFLINE_INVITATION_INVALID_OR_EXPIRED`, so it failed despite the implementation's explicit signature rejection.
+  - `64b624d407928cf2ccf3a294d4dc7a1bc69e8f41`: made the Python source contract check the domain-separator token count (at least twice) instead of depending on fragile backslash escaping.
+- Both updated files were fetched back from the live branch and inspected:
+  - `tests/browser-federation-e2e.mjs`, blob `90a97f8a1665dfa9e80ee36a6ab23e7e49aa4040`.
+  - `tests/test_federation_invitation_contract.py`, blob `589153725a1cba440ea48dd3dbdf4aeb065f05cf`.
+- New exact-head validation is run [52825824314](https://github.com/alejandrofrigo/IAO/actions/runs/52825824314), head SHA `64b624d407928cf2ccf3a294d4dc7a1bc69e8f41`. At 19:42Z, all 3 jobs (`tor-config-and-python`, `rust-edge-daemon`, `python-p2p-federation`) were queued; the commit's check suite showed 24 queued and 2 in progress, with 1 skipped. No checks are counted as passed yet.
+- Previous exact-head run [52824475635](https://github.com/alejandrofrigo/IAO/actions/runs/52824475635) failed in the tamper assertion. Python 3.12/3.13 and API contract runs also failed only at the brittle domain-separator contract assertion after 1,694 tests passed and 9 were skipped. Container qualification's Docker build passed; API contract job had the same single assertion failure. The new changes address these exact failures, but only fresh validation can confirm the correction.
+- No production runtime code was changed in these two commits. Genesis Solo implementation and manual signed browser invitation flow remain as previously described. Browser A/B still uses ephemeral local test peers; this is a transport regression test, not proof of persistent global federation.
+- No merge or deployment. PR #472 remains draft. Main remains unchanged. PR #471 is separate and was not modified.
+
+### Next exact action
+
+Wait for all checks on exact head `64b624d407928cf2ccf3a294d4dc7a1bc69e8f41` to settle. Inspect the browser E2E and Python/API failures first, then inspect all remaining jobs and artifacts. If the fixes pass, proceed to the next functional Genesis Mesh slice: exercise and harden native operator-supplied first-contact discovery/connection without bundled bootstrap peers, keeping local Genesis Solo independent of network availability. Do not merge until all required checks pass; do not use two-operator accreditation as a general development gate.
