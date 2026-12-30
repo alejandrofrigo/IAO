@@ -594,3 +594,24 @@ Wait for native P2P/Tor run `52822279286` to complete without modifying the prod
 
 ### Next exact action
 Wait for all latest-head checks to settle, especially Chromium A-B 52824475635. Inspect logs and artifacts for every failure and verify exact SHA association. Do not make another product-branch write until the complete current validation set finishes. If any defect is found, fix only that defect and then run one full clean validation pass. Keep PR #472 draft until required validations pass.
+
+## Browser invitation tamper-test diagnosis — 2026-12-30T19:36Z
+
+- Reconciled PR #472: open/draft/unmerged; product branch head remains `7fad13fe104251439011c8de6775ac68c15545d7`; main remains `484aaee3b343cd963682174ae67ed6c23c57ada8`.
+- Exact-head workflow results refreshed:
+  - Browser federation A-B E2E [52824475635](https://github.com/alejandrofrigo/IAO/actions/runs/52824475635): failed in the invitation tamper assertion.
+  - Native peer transport interoperability [52824475545](https://github.com/alejandrofrigo/IAO/actions/runs/52824475545): success.
+  - Termux federation peer qualification [52824475406](https://github.com/alejandrofrigo/IAO/actions/runs/52824475406): success.
+  - Persistent worker contract [52824475384](https://github.com/alejandrofrigo/IAO/actions/runs/52824475384): success.
+  - Mobile browser integration [52824475420](https://github.com/alejandrofrigo/IAO/actions/runs/52824475420): success.
+  - Public P2P discovery evidence [52824475396](https://github.com/alejandrofrigo/IAO/actions/runs/52824475396): workflow success only; inspect artifact before making any live-peer claim.
+  - Quality gate [52824475838](https://github.com/alejandrofrigo/IAO/actions/runs/52824475838): success.
+  - Persistent onion deployment [52824475506](https://github.com/alejandrofrigo/IAO/actions/runs/52824475506): success; does not establish an externally reachable persistent independent peer.
+  - Portable peer package [52824475445](https://github.com/alejandrofrigo/IAO/actions/runs/52824475445): success.
+  - Autonomous self-review [52824475559](https://github.com/alejandrofrigo/IAO/actions/runs/52824475559): success.
+  - Pages [52824475737](https://github.com/alejandrofrigo/IAO/actions/runs/52824475737): success.
+  - Native P2P/Tor [52824475442](https://github.com/alejandrofrigo/IAO/actions/runs/52824475442), GitHub Execution Node [52824475387](https://github.com/alejandrofrigo/IAO/actions/runs/52824475387), peer distribution publish [52824475432](https://github.com/alejandrofrigo/IAO/actions/runs/52824475432), IAO CI [52824475418](https://github.com/alejandrofrigo/IAO/actions/runs/52824475418), and container qualification [52824475601](https://github.com/alejandrofrigo/IAO/actions/runs/52824475601) were still in progress at the refresh. Do not count them as passed.
+- Browser failure log: job [163518230774](https://github.com/alejandrofrigo/IAO/actions/runs/52824475635/job/163518230774), step `Run isolated browser A-B federation test`, error `OFFLINE_INVITATION_TAMPER_NOT_REJECTED` at test line 200. Artifact [18271009726](https://github.com/alejandrofrigo/IAO/actions/runs/52824475635/artifacts/18271009726), SHA-256 `835b60107f436e03ac2395de1c8222a98f7c6986214b0249b612b5c3e08e71c1`.
+- Source inspection of `web/hostless-federation.js` shows tampered signatures are rejected with `OFFLINE_INVITATION_SIGNATURE_INVALID`; test line 198 currently returns true only for `OFFLINE_INVITATION_INVALID_OR_EXPIRED`. Therefore the observed failure is a test expectation mismatch, not evidence that tampering was accepted. Correct the assertion to require the signature-invalid error (and optionally explicitly assert the error code), while preserving a separate malformed/expired case. The wrong-recipient and expiry tests also currently only accept `OFFLINE_INVITATION_INVALID_OR_EXPIRED`, consistent with their pre-signature structural/time guards.
+- No product branch write was made during this inspection. Do not modify PR #472 until the remaining exact-head workflows settle, to avoid automatic concurrency cancellations. Then correct only the test assertion and run a clean full validation pass.
+- No independent remote operator, global federation, durable remote replica, or source-loss recovery is accredited.
