@@ -451,7 +451,7 @@
         try {
           const connection = await dialWithTimeout(node, api.multiaddr(candidate.multiaddr), 15000, "LIBP2P_RELAY_CANDIDATE_DIAL_TIMEOUT");
           if (connection.remotePeer.toString() !== candidate.peerId) throw new Error("LIBP2P_RELAY_PEER_ID_MISMATCH");
-          const suffix = "/p2p-circuit/webrtc/p2p/" + node.peerId.toString();
+          const suffix = "/p2p-circuit/p2p/" + node.peerId.toString();
           const deadline = Date.now() + 12000;
           while (Date.now() < deadline) {
             const address = node.getMultiaddrs().map(item => item.toString())
@@ -526,7 +526,7 @@
         throw new Error("LIBP2P_RELAY_ADDRESS_SIGNATURE_INVALID");
       }
       const body = record.body;
-      const suffix = "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId;
+      const suffix = "/p2p-circuit/p2p/" + body.libp2pPeerId;
       const relayBase = typeof body.multiaddr === "string" && body.multiaddr.endsWith(suffix)
         ? body.multiaddr.slice(0, -suffix.length)
         : "";
@@ -535,7 +535,7 @@
       );
       if (!candidate || body.from !== peerId || body.expiresAt <= Date.now() ||
           typeof body.libp2pPeerId !== "string" || !relayBase ||
-          !body.multiaddr.includes("/p2p/" + body.relayPeerId + "/p2p-circuit/webrtc/p2p/")) {
+          !body.multiaddr.includes("/p2p/" + body.relayPeerId + "/p2p-circuit/p2p/")) {
         throw new Error("LIBP2P_RELAY_ADDRESS_INVALID");
       }
       this.libp2pPeerBindings.set(body.libp2pPeerId, peerId);
