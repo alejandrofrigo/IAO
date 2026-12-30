@@ -98,7 +98,7 @@ def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transpor
     assert 'state: "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED"' in hostless
     assert 'this.sendLibp2pPacket(peerId, JSON.parse(packet))' in hostless
     assert '"./libp2p-browser.bundle.js"' in worker
-    assert 'CACHE_PREFIX + "v17"' in worker
+    assert 'CACHE_PREFIX + "v18"' in worker
     assert 'web/libp2p-browser-entry.mjs --bundle' in pages
     assert "@libp2p/dcutr@3.0.37" in pages
 
@@ -290,7 +290,8 @@ def test_browser_libp2p_runtime_listens_for_webrtc_over_circuit_relay_and_enable
     assert ".filter(address => address.endsWith(relayPath));" in probe
     assert 'const suffix = "/p2p-circuit/p2p/" + body.libp2pPeerId' in hostless
     assert "body.multiaddr" in hostless
-    assert "item.multiaddr === relayBase" in hostless
+    assert "this.authenticatedPeers.has(peerId)" in hostless
+    assert "this.libp2pCandidates.find(item =>" not in hostless
 
 
 def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
@@ -325,7 +326,8 @@ def test_simultaneous_relay_dials_wait_for_verified_peer_binding_and_ignore_nost
     )[0]
     assert "const bindingDeadline = Date.now() + 10000" in control_handler
     assert "this.libp2pPeerBindings.get(remoteLibp2pPeerId)" in control_handler
-    assert "this.nostrDiscoveredPeers.has(peerId)" in control_handler
+    assert "this.authenticatedPeers.has(peerId)" in control_handler
+    assert "this.nostrDiscoveredPeers.has(peerId)" not in control_handler
     assert "LIBP2P_PEER_BINDING_NOT_VERIFIED" in control_handler
     assert "event.pubkey === this.pubkey" in nostr
     assert "NOSTR_SELF_ECHO_IGNORED" in nostr
@@ -344,3 +346,22 @@ def test_circuit_relay_control_handshake_exchanges_signed_hello_in_both_directio
     assert "LIBP2P_REMOTE_HELLO_MISSING" in dial
     assert 'await this.receive(peerId, null, raw, "libp2p-circuit-relay-v2")' in dial
     assert "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED" in dial
+
+
+def test_libp2p_federation_can_start_and_exchange_relay_addresses_without_nostr_or_static_seeds():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    start = hostless.split("async start(providedIdentity", 1)[1].split("openDb()", 1)[0]
+    relay = hostless.split("async startLibp2pRelay()", 1)[1].split("async announceLibp2pAddress", 1)[0]
+    announce = hostless.split("async announceLibp2pAddress", 1)[1].split("async acceptLibp2pRelayAddress", 1)[0]
+    accept = hostless.split("async acceptLibp2pRelayAddress", 1)[1].split("async sendLibp2pPacket", 1)[0]
+    receive = hostless.split("async receive(peerId", 1)[1].split("async send(payload)", 1)[0]
+    assert "if (window.IAOGPT_LIBP2P_BROWSER?.createNode)" in start
+    assert "if (this.libp2pNode) return;" in relay
+    assert "LIBP2P_NODE_READY_WITHOUT_LOCAL_RELAY" in relay
+    assert "for (const peerId of this.authenticatedPeers)" in relay
+    assert "this.authenticatedPeers.has(peerId)" in announce
+    assert 'type: "libp2p_relay_address"' in announce
+    assert 'msg.type === "libp2p_relay_address"' in receive
+    assert "this.authenticatedPeers.has(peerId)" in accept
+    assert "this.libp2pCandidates.find(item =>" not in accept
+    assert "this.nostrDiscoveredPeers.has(peerId)" not in accept
