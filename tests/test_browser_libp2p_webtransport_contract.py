@@ -329,3 +329,18 @@ def test_simultaneous_relay_dials_wait_for_verified_peer_binding_and_ignore_nost
     assert "LIBP2P_PEER_BINDING_NOT_VERIFIED" in control_handler
     assert "event.pubkey === this.pubkey" in nostr
     assert "NOSTR_SELF_ECHO_IGNORED" in nostr
+
+def test_circuit_relay_control_handshake_exchanges_signed_hello_in_both_directions():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    inbound = hostless.split('await node.handle("/iaogpt/federation/1.0.0"', 1)[1].split(
+        'await node.handle("/iaogpt/federation-binary/1.0.0"', 1
+    )[0]
+    dial = hostless.split("async acceptLibp2pRelayAddress", 1)[1].split(
+        "async sendLibp2pPacket", 1
+    )[0]
+    assert 'if (packet.type === "hello")' in inbound
+    assert 'responses.push(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))' in inbound
+    assert "responsePackets.length !== 1" in dial
+    assert "LIBP2P_REMOTE_HELLO_MISSING" in dial
+    assert 'await this.receive(peerId, null, raw, "libp2p-circuit-relay-v2")' in dial
+    assert "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED" in dial
