@@ -191,7 +191,35 @@ try {
   }
   const cards = await Promise.all(offlinePeers.map(peer => peer.page.evaluate(() => window.__offlineNode.createPeerCard())));
   const offer = await offlinePeers[0].page.evaluate(card => window.__offlineNode.createOfflineOffer(card), cards[1]);
+  const tampered = structuredClone(offer);
+  tampered.body.to = offlinePeers[0].peerId;
+  const tamperRejected = await offlinePeers[1].page.evaluate(async value => {
+    try { await window.__offlineNode.acceptOfflineOffer(value); return false; }
+    catch (error) { return error.message === "OFFLINE_INVITATION_INVALID_OR_EXPIRED"; }
+  }, tampered);
+  if (!tamperRejected) throw new Error("OFFLINE_INVITATION_TAMPER_NOT_REJECTED");
+  const wrongRecipient = structuredClone(offer);
+  wrongRecipient.body.to = offlinePeers[0].peerId;
+  const wrongRecipientRejected = await offlinePeers[1].page.evaluate(async value => {
+    try { await window.__offlineNode.acceptOfflineOffer(value); return false; }
+    catch (error) { return error.message === "OFFLINE_INVITATION_INVALID_OR_EXPIRED"; }
+  }, wrongRecipient);
+  if (!wrongRecipientRejected) throw new Error("OFFLINE_INVITATION_WRONG_RECIPIENT_NOT_REJECTED");
   const answer = await offlinePeers[1].page.evaluate(value => window.__offlineNode.acceptOfflineOffer(value), offer);
+  const replayRejected = await offlinePeers[1].page.evaluate(async value => {
+    try { await window.__offlineNode.acceptOfflineOffer(value); return false; }
+    catch (error) { return error.message === "OFFLINE_INVITATION_REPLAY"; }
+  }, offer);
+  if (!replayRejected) throw new Error("OFFLINE_INVITATION_REPLAY_NOT_REJECTED");
+  const replayAfterRestartRejected = await offlinePeers[1].page.evaluate(async value => {
+    const fresh = new window.IAOGPTHostlessFederation({});
+    fresh.db = await fresh.openDb();
+    fresh.peerId = window.__offlineNode.peerId;
+    try { await fresh.verifyInvitation(value, "offer", value.body.from); return false; }
+    catch (error) { return error.message === "OFFLINE_INVITATION_REPLAY"; }
+    finally { fresh.close(); }
+  }, offer);
+  if (!replayAfterRestartRejected) throw new Error("OFFLINE_INVITATION_REPLAY_AFTER_RESTART_NOT_REJECTED");
   await offlinePeers[0].page.evaluate(value => window.__offlineNode.acceptOfflineAnswer(value), answer);
   const waitOffline = async (predicate, label, timeout = 20000) => {
     const start = Date.now();
