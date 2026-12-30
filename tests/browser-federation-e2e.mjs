@@ -198,25 +198,41 @@ try {
     catch (error) { return error.message === "OFFLINE_INVITATION_INVALID_OR_EXPIRED"; }
   }, tampered);
   if (!tamperRejected) throw new Error("OFFLINE_INVITATION_TAMPER_NOT_REJECTED");
-  const wrongRecipient = structuredClone(offer);
-  wrongRecipient.body.to = offlinePeers[0].peerId;
+  const wrongRecipient = await offlinePeers[0].page.evaluate(async (value, recipient) => {
+    const envelope = structuredClone(value);
+    envelope.body.to = recipient;
+    envelope.signature = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign(
+      "Ed25519", window.__offlineNode.identity.privateKey,
+      new TextEncoder().encode("IAOGPT_OFFLINE_INVITATION_V2\\n" + JSON.stringify(envelope.body))
+    )))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+    return envelope;
+  }, offer, offlinePeers[0].peerId);
   const wrongRecipientRejected = await offlinePeers[1].page.evaluate(async value => {
     try { await window.__offlineNode.acceptOfflineOffer(value); return false; }
     catch (error) { return error.message === "OFFLINE_INVITATION_INVALID_OR_EXPIRED"; }
   }, wrongRecipient);
   if (!wrongRecipientRejected) throw new Error("OFFLINE_INVITATION_WRONG_RECIPIENT_NOT_REJECTED");
-  const expiredRejected = await offlinePeers[1].page.evaluate(async value => {
-    const expired = structuredClone(value);
-    expired.body.issuedAt = Date.now() - 11 * 60 * 1000;
-    expired.body.expiresAt = Date.now() - 1;
-    const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
-    expired.signature = b64(await crypto.subtle.sign(
+  const identitySubstitution = structuredClone(offer);
+  identitySubstitution.publicKey = cards[1].publicKey;
+  const identitySubstitutionRejected = await offlinePeers[1].page.evaluate(async value => {
+    try { await window.__offlineNode.acceptOfflineOffer(value); return false; }
+    catch (error) { return error.message === "OFFLINE_INVITATION_IDENTITY_MISMATCH"; }
+  }, identitySubstitution);
+  if (!identitySubstitutionRejected) throw new Error("OFFLINE_INVITATION_IDENTITY_SUBSTITUTION_NOT_REJECTED");
+  const expired = await offlinePeers[0].page.evaluate(async value => {
+    const envelope = structuredClone(value);
+    envelope.body.issuedAt = Date.now() - 11 * 60 * 1000;
+    envelope.body.expiresAt = Date.now() - 1;
+    envelope.signature = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign(
       "Ed25519", window.__offlineNode.identity.privateKey,
-      new TextEncoder().encode("IAOGPT_OFFLINE_INVITATION_V2\\n" + JSON.stringify(expired.body))
-    ));
-    try { await window.__offlineNode.acceptOfflineOffer(expired); return false; }
-    catch (error) { return error.message === "OFFLINE_INVITATION_INVALID_OR_EXPIRED"; }
+      new TextEncoder().encode("IAOGPT_OFFLINE_INVITATION_V2\\n" + JSON.stringify(envelope.body))
+    )))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+    return envelope;
   }, offer);
+  const expiredRejected = await offlinePeers[1].page.evaluate(async value => {
+    try { await window.__offlineNode.acceptOfflineOffer(value); return false; }
+    catch (error) { return error.message === "OFFLINE_INVITATION_INVALID_OR_EXPIRED"; }
+  }, expired);
   if (!expiredRejected) throw new Error("OFFLINE_INVITATION_EXPIRY_NOT_REJECTED");
   const answer = await offlinePeers[1].page.evaluate(value => window.__offlineNode.acceptOfflineOffer(value), offer);
   const replayRejected = await offlinePeers[1].page.evaluate(async value => {
