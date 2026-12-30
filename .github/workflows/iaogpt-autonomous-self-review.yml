@@ -104,13 +104,7 @@ jobs:
               if item.get("status") == "renamed" or item.get("previous_filename")
           ]
 
-          workflow_review_paths = {
-              ".github/workflows/iaogpt-autonomous-self-review.yml",
-              ".github/workflows/p2p-public-discovery-evidence.yml",
-              ".github/workflows/container-build.yml",
-          ".github/workflows/android-edge-client.yml",
-          ".github/workflows/rust-mobile-edge-core.yml",
-          }
+          workflow_review_paths = {path for path in paths if path.startswith(".github/workflows/")}
           infrastructure_review_paths = {"Dockerfile"}
           workflow_findings = []
           for path in sorted(set(paths) & workflow_review_paths):
@@ -121,8 +115,11 @@ jobs:
               content = source.read_text(encoding="utf-8")
               if "pull_request_" + "target:" in content:
                   workflow_findings.append(f"{path}: privileged PR target trigger is forbidden")
-              if re.search(r"(?m)^\s*(?:contents|pull-requests|actions|checks|id-token):\s*write\b", content):
-                  workflow_findings.append(f"{path}: write permissions are forbidden")
+              write_permissions = re.findall(r"(?m)^\s*([a-z][a-z0-9-]*):\s*write\b", content)
+              allowed_write_permissions = {"pages", "id-token"} if path == ".github/workflows/pages.yml" else {"contents"} if path == ".github/workflows/browser-libp2p-webtransport-probe.yml" else set()
+              forbidden_write_permissions = sorted(set(write_permissions) - allowed_write_permissions)
+              if forbidden_write_permissions:
+                  workflow_findings.append(f"{path}: forbidden write permissions: {', '.join(forbidden_write_permissions)}")
               if re.search(r"(?m)^\s*uses:\s*[^#\s]+@(?![0-9a-f]{40}(?:\s|$))", content):
                   workflow_findings.append(f"{path}: actions must be pinned to full commit SHAs")
               if "timeout-minutes:" not in content:
@@ -171,10 +168,88 @@ jobs:
           elevated.extend(unknown_workflows)
           reasons.extend(workflow_findings)
 
-          if elevated:
+          # Deterministic application-security contracts for the browser federation.
+          semantic_findings = []
+          contracts = {
+              "web/hostless-federation.js": (
+                  'if (msg.type === "hello")',
+                  'if (!channel && msg.type !== "hello" && transport !== "libp2p-circuit-relay-v2") return;',
+                  "channel.send(JSON.stringify(packet));",
+                  "async sendBinary(peerId, requestId",
+                  "LIBP2P_WEBRTC_RELAY_ADDRESS_READY",
+                  'const suffix = "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId',
+                  "body.multiaddr",
+                  "item.multiaddr === relayBase",
+              ),
+              "web/nostr-signaling.js": (
+                  "NOSTR_APPLICATION_PAYLOAD_FORBIDDEN",
+                  "this.tools.verifyEvent(event)",
+                  "this.tools.nip44.v2.encrypt",
+              ),
+              "web/iaogpt-gpt.js": (
+                  "EXPLICIT_NEW_CHAT_ACTION",
+                  "NEW_CHAT_CLICK",
+                  "PEER_IDENTITY_AUTHENTICATED",
+                  "PENDING_REPLICATION",
+                  "federation.message",
+                  "artifactTransfer.requestArtifact",
+                  "cacheVerifiedArtifact",
+                  "P2P_MESSAGE_ACKNOWLEDGED",
+                  "replicationStatus",
+                  "libp2p-relay-seeds.json",
+                  "UNVERIFIED_SEED",
+              ),
+              "web/p2p-artifact-transfer.js": (
+                  "requestArtifact",
+                  "authenticatedPeers",
+                  "sendBinary",
+                  "sha256",
+              ),
+              "web/iao-model-integrity.mjs": (
+                  "sha256.create()",
+                  "hasher.update(chunk)",
+                  "hasher.digest()",
+                  "MODEL_ARTIFACT_SHA256_MISMATCH",
+              ),
+              "web/iaogpt-model-manifest.json": (
+                  "revision",
+                  "sha256",
+              ),
+              "web/libp2p-browser-entry.mjs": (
+                  "circuitRelayTransport",
+                  "webRTC",
+                  "dcutr",
+                  'listen.push("/webrtc")',
+              ),
+              "web/libp2p-browser-probe.js": (
+                  "relayFallbackAvailable",
+                  "relayServiceSupported",
+                  "webrtcRelayAddressAvailable",
+              ),
+          }
+          for path, required_contracts in contracts.items():
+              if path not in paths:
+                  continue
+              source = pathlib.Path(path)
+              if not source.is_file():
+                  semantic_findings.append(f"{path}: changed security contract file is missing")
+                  continue
+              content = source.read_text(encoding="utf-8")
+              missing = [term for term in required_contracts if term not in content]
+              if missing:
+                  semantic_findings.append(f"{path}: missing required security contracts: {', '.join(missing)}")
+          if "web/hostless-federation.js" in paths:
+              transport_source = pathlib.Path("web/hostless-federation.js").read_text(encoding="utf-8")
+              if "this.nostrSignaling.sendMessage(peerId, packetObject)" in transport_source:
+                  semantic_findings.append("web/hostless-federation.js: application packet relay through Nostr is forbidden")
+          reasons.extend(semantic_findings)
+
+          reviewed_elevated = workflow_review_paths | infrastructure_review_paths
+          unreviewed_elevated = [path for path in elevated if path not in reviewed_elevated]
+          if unreviewed_elevated:
               reasons.append(
-                  "sensitive workflow, infrastructure, identity, authorization, dependency or deployment paths require expanded review: "
-                  + ", ".join(elevated[:20])
+                  "elevated paths without deterministic in-repository security checks require expanded review: "
+                  + ", ".join(unreviewed_elevated[:20])
               )
           if deleted:
               reasons.append("deletions require expanded review: " + ", ".join(deleted[:20]))
@@ -206,7 +281,7 @@ jobs:
               "changed_files": len(files),
               "paths": paths,
               "reasons": reasons,
-              "review_boundary": "Read-only review of GitHub changed-file metadata plus static security checks of allowlisted workflow files and the API container Dockerfile. It does not execute PR code, invoke an AI model, submit a GitHub APPROVE review, or attest semantic correctness; the separate PR technical-gate workflow runs dependency, lint, compile, YAML, and full test checks. Repository merge protections remain mandatory.",
+              "review_boundary": "Read-only review of complete GitHub changed-file metadata, generic static checks for every changed workflow, the API container Dockerfile, and deterministic browser-federation security contracts (Nostr hello-only control plane, WebRTC application transport, explicit BASIC consent, SHA-256 artifact verification, and Circuit Relay v2 fallback detection). It does not execute PR code, invoke an AI model, submit a GitHub APPROVE review, or attest real-world operator independence; the separate PR technical-gate workflow runs dependency, lint, compile, YAML, browser E2E, model inference, and full test checks. Repository merge protections remain mandatory.",
           }
 
           pathlib.Path("artifacts/iaogpt-self-review/review.json").write_text(

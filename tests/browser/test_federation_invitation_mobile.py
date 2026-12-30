@@ -69,7 +69,7 @@ def _read_identity(page):
 def _read_outbox(page):
     return page.evaluate("""async () => {
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open('iaogpt-federation-v1', 1);
+        const request = indexedDB.open('iaogpt-federation-v1', 2);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
@@ -94,30 +94,36 @@ def _read_outbox(page):
 
 def _open_chat_with_stub_model(page, web_origin):
     module = """
-      export const env = {};
-      export async function pipeline() {
-        const generator = async messages => [{
-          generated_text: [...messages, {role: "assistant", content: "Respuesta simulada de prueba"}]
-        }];
-        generator.tokenizer = {
-          get_chat_template: () => "qwen-chatml",
-          apply_chat_template: messages => {
-            const nl = String.fromCharCode(10);
-            return "<|im_start|>system" + nl + messages[0].content +
-              "<|im_end|>" + nl + "<|im_start|>user" + nl + messages[messages.length - 1].content +
-              "<|im_end|>" + nl + "<|im_start|>assistant" + nl;
-          }
-        };
-        return generator;
-      }
+      window.IAOGPTTransformers = {
+        env: {
+          allowRemoteModels: true,
+          allowLocalModels: true,
+          useBrowserCache: true,
+          backends: { onnx: { wasm: { wasmPaths: "./onnxruntime/" } } },
+          fetch: window.fetch.bind(window)
+        },
+        verifyModelResponse: response => response,
+        async pipeline() {
+          const generator = async messages => [{
+            generated_text: [...messages, {role: "assistant", content: "Respuesta simulada de prueba"}]
+          }];
+          generator.tokenizer = {
+            get_chat_template: () => "qwen-chatml",
+            apply_chat_template: messages => {
+              const nl = String.fromCharCode(10);
+              return "<|im_start|>system" + nl + messages[0].content +
+                "<|im_end|>" + nl + "<|im_start|>user" + nl + messages[messages.length - 1].content +
+                "<|im_end|>" + nl + "<|im_start|>assistant" + nl;
+            }
+          };
+          return generator;
+        }
+      };
     """
-    def route_external(route):
-        if "cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1" in route.request.url:
-            route.fulfill(status=200, content_type="application/javascript",
-                          headers={"Access-Control-Allow-Origin": "*"}, body=module)
-        else:
-            route.abort()
-    page.route("https://**/*", route_external)
+    page.route("**/iao-transformers.bundle.js", lambda route: route.fulfill(
+        status=200, content_type="application/javascript", body=module
+    ))
+    page.route("https://**/*", lambda route: route.abort())
     page.goto(web_origin + "/iaogpt-gpt.html", wait_until="domcontentloaded")
     page.locator("#new-chat").wait_for(state="visible")
     page.locator("#send").wait_for(state="visible")
@@ -209,7 +215,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
 
         transport_identity = page.evaluate("""async () => {
           const db = await new Promise((resolve, reject) => {
-            const request = indexedDB.open('iaogpt-federation-v1', 1);
+            const request = indexedDB.open('iaogpt-federation-v1', 2);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
           });
@@ -266,7 +272,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         browser.close()
 
 
-def test_mobile_new_chat_does_not_sign_consent_before_first_send(web_origin):
+def test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
@@ -281,10 +287,34 @@ def test_mobile_new_chat_does_not_sign_consent_before_first_send(web_origin):
         page.wait_for_load_state("load")
         page.locator("#new-chat").scroll_into_view_if_needed()
         page.locator("#new-chat").click()
+        page.wait_for_function("""async () => {
+          const request = indexedDB.open('iaogpt-federation-invitation-v1', 1);
+          const db = await new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          const tx = db.transaction('identity', 'readonly');
+          const get = key => new Promise((resolve, reject) => {
+            const item = tx.objectStore('identity').get(key);
+            item.onsuccess = () => resolve(item.result ?? null);
+            item.onerror = () => reject(item.error);
+          });
+          const [identity, consent, state] = await Promise.all([
+            get('ed25519'), get('basic-consent'), get('invitation-state')
+          ]);
+          db.close();
+          return Boolean(identity && consent && state && state.trigger === 'NEW_CHAT_CLICK');
+        }""", timeout=15000)
         stored = _read_identity(page)
-        assert stored["identity"] is None
-        assert stored["consent"] is None
-        assert stored["state"] is None
+        identity, consent, state = stored["identity"], stored["consent"], stored["state"]
+        assert identity and identity["privateKeyPresent"] and identity["privateKeyExtractable"] is False, stored
+        assert consent and consent["signature"] and consent["body"], stored
+        assert consent["body"]["consent"] == "EXPLICIT_NEW_CHAT_ACTION", stored
+        assert consent["body"]["trigger"] == "NEW_CHAT_CLICK", stored
+        assert consent["body"]["capabilities"] == ["federation.message"], stored
+        assert "remote.task.execute" in consent["body"]["deniedCapabilities"], stored
+        assert state and state["trigger"] == "NEW_CHAT_CLICK", stored
+        assert state["peerId"] == identity["peerId"], stored
         browser.close()
 
 

@@ -23,7 +23,8 @@ def test_self_review_explicitly_checks_container_build_and_dockerfile():
     self_review = (
         ROOT / ".github" / "workflows" / "iaogpt-autonomous-self-review.yml"
     ).read_text(encoding="utf-8")
-    assert '".github/workflows/container-build.yml"' in self_review
+    assert 'workflow_review_paths = {path for path in paths if path.startswith(".github/workflows/")}' in self_review
+    assert "for path in sorted(set(paths) & workflow_review_paths)" in self_review
     assert 'infrastructure_review_paths = {"Dockerfile"}' in self_review
     assert "dedicated non-root iao user is required" in self_review
     assert "secret material must not be baked into the image" in self_review
@@ -57,6 +58,10 @@ def test_public_shell_and_api_image_package_only_the_new_chat_entrypoint():
     assert "COPY web/iaogpt-gpt.html ./public/iaogpt-gpt.html" in dockerfile
     assert "COPY web/iaogpt-gpt.js ./public/iaogpt-gpt.js" in dockerfile
     assert "COPY web/hostless-federation.js ./public/hostless-federation.js" in dockerfile
+    assert "FROM node:22-slim AS browser-build" in dockerfile
+    assert "COPY --from=browser-build /build/web/libp2p-browser.bundle.js ./public/libp2p-browser.bundle.js" in dockerfile
+    assert "COPY --from=browser-build /build/web/iao-transformers.bundle.js ./public/iao-transformers.bundle.js" in dockerfile
     assert '"./index.html"' not in service_worker
     assert '"./iaogpt-gpt.html"' in service_worker
-    assert 'CACHE_PREFIX + "v10"' in service_worker
+    assert '"./p2p-artifact-transfer.js"' in service_worker
+    assert 'CACHE_PREFIX + "v16"' in service_worker

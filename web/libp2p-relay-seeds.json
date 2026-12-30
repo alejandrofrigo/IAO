@@ -1,0 +1,79 @@
+{
+  "schema": "IAOGPT_LIBP2P_RELAY_SEEDS_V1",
+  "source": "public-community-relay-catalogue",
+  "candidates": [
+    {
+      "peerId": "12D3KooWNAHhp6rp11SvCDA84zua3hhEYTLNjgKmEDmt1BddtLdf",
+      "multiaddr": "/dns/relay.minip2p.com/udp/19876/quic-v1/webtransport/p2p/12D3KooWNAHhp6rp11SvCDA84zua3hhEYTLNjgKmEDmt1BddtLdf",
+      "transport": "webtransport",
+      "source": "minip2p-public-relay",
+      "verificationStatus": "UNVERIFIED_SEED"
+    },
+    {
+      "peerId": "12D3KooWEv9d5aRUyTJquL69uKa3ZDexo5RtEV9L84xauwRVA2BC",
+      "multiaddr": "/dns4/135-181-177-232.k51qzi5uqu5di2krrexn9rwa4zv54cpyk596uy6abgp5ngn7uk7lhww1vq8aor.libp2p.direct/tcp/4001/tls/ws/p2p/12D3KooWEv9d5aRUyTJquL69uKa3ZDexo5RtEV9L84xauwRVA2BC",
+      "transport": "websockets",
+      "source": "public-dht-discovery-52410393874",
+      "verificationStatus": "UNVERIFIED_SEED",
+      "sourceRunId": "52410393874",
+      "sourceReportSha256": "f754dc1400905b9c161e9e838b21806785ed2aa8bcd635dcf481f7007994b689",
+      "observedAt": "2026-12-28T23:45:52.304015+00:00",
+      "expiresAt": "2026-12-29T23:45:52.304015+00:00"
+    },
+    {
+      "peerId": "12D3KooWHC5AXQpvn6VuMxN7N1qF984HLsZGtBfGCbeSgU1NYZDs",
+      "multiaddr": "/ip4/65.21.126.89/udp/4001/quic-v1/webtransport/certhash/uEiB7wReOlFYn4bb-uM9b5z9PDQmMMhgu5CHUAbcVTuk16Q/certhash/uEiCua4qJTdllDzYCLujlk4PJySN-eq4YTnvmRuNH1E6JSg/p2p/12D3KooWHC5AXQpvn6VuMxN7N1qF984HLsZGtBfGCbeSgU1NYZDs",
+      "transport": "webtransport",
+      "source": "public-dht-discovery-52410393874",
+      "verificationStatus": "UNVERIFIED_SEED",
+      "sourceRunId": "52410393874",
+      "sourceReportSha256": "f754dc1400905b9c161e9e838b21806785ed2aa8bcd635dcf481f7007994b689",
+      "observedAt": "2026-12-28T23:45:52.304015+00:00",
+      "expiresAt": "2026-12-29T23:45:52.304015+00:00"
+    },
+    {
+      "peerId": "12D3KooWJYuswCSvbrztCZJCwDKarRJYdH5boE3NKGevVXcEq7Sh",
+      "multiaddr": "/ip4/159.195.26.111/udp/4001/quic-v1/webtransport/certhash/uEiCb_A8qtm_OjXm3cRfQqf0f7O7dcb-Iay1QCQmBfZaaDQ/certhash/uEiB9FRA3XzsaTzI6hoq08Gad3iL7CYCAsLkDkwj4AJS2dg/p2p/12D3KooWJYuswCSvbrztCZJCwDKarRJYdH5boE3NKGevVXcEq7Sh",
+      "transport": "webtransport",
+      "source": "public-dht-discovery-52410393874",
+      "verificationStatus": "UNVERIFIED_SEED",
+      "sourceRunId": "52410393874",
+      "sourceReportSha256": "f754dc1400905b9c161e9e838b21806785ed2aa8bcd635dcf481f7007994b689",
+      "observedAt": "2026-12-28T23:45:52.304015+00:00",
+      "expiresAt": "2026-12-29T23:45:52.304015+00:00"
+    },
+    {
+      "peerId": "12D3KooWLes3SiGAUeLkzJFsRjwPbTkRSmL5i8XDqNWBXjTPCKXv",
+      "multiaddr": "/dns4/5-30-44-93.k51qzi5uqu5dk71x2ca04kvvm8u673yyiy0t7uf5jomjoqfqwnuepsf2jpd36p.libp2p.direct/tcp/4001/tls/ws/p2p/12D3KooWLes3SiGAUeLkzJFsRjwPbTkRSmL5i8XDqNWBXjTPCKXv",
+      "transport": "websockets",
+      "source": "public-dht-discovery-52410393874",
+      "verificationStatus": "UNVERIFIED_SEED",
+      "sourceRunId": "52410393874",
+      "sourceReportSha256": "f754dc1400905b9c161e9e838b21806785ed2aa8bcd635dcf481f7007994b689",
+      "observedAt": "2026-12-28T23:45:52.304015+00:00",
+      "expiresAt": "2026-12-29T23:45:52.304015+00:00"
+    },
+    {
+      "peerId": "12D3KooWMWTgKkzWcQH3PkoWLii2Q69nFPQjBWVTHYxhYZ9ZT4qZ",
+      "multiaddr": "/ip4/167.235.9.209/udp/4001/quic-v1/webtransport/certhash/uEiCD0XWXJHgz0aXoPhrAFouPMswTr3sUQKh0drj51Sl1aA/certhash/uEiDv8xME8Btoiwfx8FNI0M3aD7Q4cggjR3ZnrmhMqfhlDQ/p2p/12D3KooWMWTgKkzWcQH3PkoWLii2Q69nFPQjBWVTHYxhYZ9ZT4qZ",
+      "transport": "webtransport",
+      "source": "public-dht-discovery-52410393874",
+      "verificationStatus": "UNVERIFIED_SEED",
+      "sourceRunId": "52410393874",
+      "sourceReportSha256": "f754dc1400905b9c161e9e838b21806785ed2aa8bcd635dcf481f7007994b689",
+      "observedAt": "2026-12-28T23:45:52.304015+00:00",
+      "expiresAt": "2026-12-29T23:45:52.304015+00:00"
+    },
+    {
+      "peerId": "12D3KooWSZkVH95RK7CkmEc21YMyxu8ksGVC1SHdXq8e21otQDBR",
+      "multiaddr": "/ip4/160.30.53.204/udp/4001/quic-v1/webtransport/certhash/uEiDWQVqIOgyXrRnGUMCKoJZPAXobpKah9771aH8bvSRTcg/certhash/uEiCmvw43zMzCXTgvz1NX4GzOUA7DqzOjPCKzVC7vTJapKA/p2p/12D3KooWSZkVH95RK7CkmEc21YMyxu8ksGVC1SHdXq8e21otQDBR",
+      "transport": "webtransport",
+      "source": "public-dht-discovery-52410393874",
+      "verificationStatus": "UNVERIFIED_SEED",
+      "sourceRunId": "52410393874",
+      "sourceReportSha256": "f754dc1400905b9c161e9e838b21806785ed2aa8bcd635dcf481f7007994b689",
+      "observedAt": "2026-12-28T23:45:52.304015+00:00",
+      "expiresAt": "2026-12-29T23:45:52.304015+00:00"
+    }
+  ]
+}

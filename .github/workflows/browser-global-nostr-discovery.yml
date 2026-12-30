@@ -1,0 +1,87 @@
+name: IAOGPT browser global Nostr federation E2E
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 */6 * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  peer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slot: A
+            runner: ubuntu-latest
+          - slot: B
+            runner: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      IAO_NOSTR_E2E_ROOM: iaogpt-cross-runner-${{ github.run_id }}-${{ github.run_attempt }}
+      IAO_NOSTR_E2E_SLOT: ${{ matrix.slot }}
+      IAO_NOSTR_E2E_RUNNER_IMAGE: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - name: Install browser and bundle dependencies
+        run: npx jsr add @nostr/tools@2.27.0
+      - name: Install browser and bundle dependencies
+        run: npm install --no-save playwright@1.66.1 ws@8.23.4 esbuild@0.28.2 libp2p@3.6.2 @libp2p/websockets@10.1.31 @libp2p/webtransport@6.0.53 @libp2p/circuit-relay-v2@4.2.22 @libp2p/webrtc@8.0.5 @libp2p/dcutr@3.0.37 @libp2p/identify@4.1.22 @libp2p/noise@17.0.16 @libp2p/yamux@8.0.16 @multiformats/multiaddr@13.0.3
+      - name: Build local Nostr and libp2p browser bundles
+        run: |
+          npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=web/nostr-tools.bundle.js
+          npx esbuild web/libp2p-browser-entry.mjs --bundle --format=iife --platform=browser --target=es2022 --outfile=web/libp2p-browser.bundle.js
+          test -s web/libp2p-browser.bundle.js
+      - name: Install Chromium on Linux
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+      - name: Install Chromium on Windows
+        if: runner.os == 'Windows'
+        run: npx playwright install chromium
+      - name: Discover, authenticate, replicate membership and transfer a P2P artifact
+        run: node tests/browser-nostr-signaling-e2e.mjs
+      - name: Preserve independent peer evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iaogpt-browser-nostr-peer-${{ matrix.slot }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/browser-nostr/
+          if-no-files-found: warn
+          retention-days: 90
+
+  verify:
+    if: always()
+    needs: peer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - name: Download both independent peer records
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        continue-on-error: true
+        with:
+          pattern: iaogpt-browser-nostr-peer-*
+          path: artifacts/peers
+      - name: Verify cross-runner federation evidence
+        run: node tests/verify-browser-nostr-artifacts.mjs
+      - name: Preserve combined external evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iaogpt-cross-runner-federation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/verified/
+          if-no-files-found: warn
+          retention-days: 90

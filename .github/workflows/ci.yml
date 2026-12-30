@@ -3,7 +3,7 @@ name: IAO CI
 # Keep one validation run per workflow and source branch across push/PR events.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
 
 on:
   push:
@@ -17,6 +17,7 @@ jobs:
   test:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     strategy:
       fail-fast: false
@@ -25,10 +26,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -47,9 +50,17 @@ jobs:
           node --check web/operator-identity.js
           node --check web/hostless-node.js
           node --check web/hostless-federation.js
+          node --check web/p2p-artifact-transfer.js
+          node --check tests/browser-federation-e2e.mjs
+          node --check tests/browser-nostr-signaling-e2e.mjs
           node --check web/hostless-replicated-store.js
           node --check web/hostless-replica-http-adapter.js
           node --check web/iao-sw.js
+          node --check web/iaogpt-gpt.js
+          node --check web/iao-transformers-entry.mjs
+          node --check web/iao-model-integrity.mjs
+          node --check tests/browser-runtime-hash-e2e.mjs
+          node --check tests/browser-model-inference-smoke.mjs
 
       - name: Lint production integration
         run: python -m ruff check apps/api/main.py omega/device_authority.py omega/service.py omega/store.py omega/task_worker.py omega/federation.py omega/federation_autonomous.py omega/federation_llm.py omega/federation_gpt_endpoint.py omega/federation_transport.py omega/replica_server.py omega/production_readiness.py omega/worker_heartbeat.py omega/adapters/model.py tests/test_production_api.py tests/test_federation_gpt_endpoint.py tests/test_federation_autonomous.py tests/test_federation_llm.py tests/test_model_adapter.py tests/test_worker_heartbeat.py tests/test_federation_status_truth.py tests/test_store_file_permissions.py tests/test_device_authority_permissions.py tests/test_device_authority.py tests/test_task_queue.py tests/test_service.py

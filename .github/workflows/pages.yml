@@ -17,21 +17,43 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Prepare site
         run: |
           test -f web/index.html
           mkdir -p _site
           cp -a web/. _site/
+      - name: Build self-hosted Nostr cryptography bundle
+        run: |
+          npx jsr add @nostr/tools@2.27.0
+          npm install --no-save --no-audit --no-fund esbuild@0.28.2 @noble/hashes@1.8.0 @huggingface/transformers@3.8.1 libp2p@3.6.2 @libp2p/websockets@10.1.31 @libp2p/webtransport@6.0.53 @libp2p/circuit-relay-v2@4.2.22 @libp2p/webrtc@8.0.5 @libp2p/dcutr@3.0.37 @libp2p/identify@4.1.22 @libp2p/noise@17.0.16 @libp2p/yamux@8.0.16 @multiformats/multiaddr@13.0.3
+          npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=_site/nostr-tools.bundle.js
+          npx esbuild web/libp2p-browser-entry.mjs --bundle --format=iife --platform=browser --target=es2022 --outfile=_site/libp2p-browser.bundle.js
+          test -s _site/libp2p-browser.bundle.js
+          test -s _site/nostr-tools.bundle.js
+      - name: Build and verify self-hosted local inference runtime
+        run: |
+          node tools/build_browser_runtime.mjs
+          node tests/browser-runtime-hash-e2e.mjs
+          cp web/iao-transformers.bundle.js _site/iao-transformers.bundle.js
+          cp web/iaogpt-model-manifest.json _site/iaogpt-model-manifest.json
+          rm -rf _site/onnxruntime
+          cp -a web/onnxruntime _site/onnxruntime
       - name: Probe public Internet services and write timestamped evidence
         run: python tools/network_pulse.py
       - name: Configure validated API origin
         env:
           IAO_API_BASE_URL: ${{ vars.IAO_API_BASE_URL }}
         run: python tools/configure_pages_api.py --output _site/api-config.js
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: _site
   deploy:
@@ -43,4 +65,4 @@ jobs:
     needs: build
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
