@@ -417,7 +417,7 @@
           await this.receive(peerId, channel, raw, "libp2p-circuit-relay-v2");
         }
         await sendLibp2pStreamChunks(stream, responses.map(value => encoder.encode(value + "\n")), 15000, "LIBP2P_CONTROL_RESPONSE_TIMEOUT");
-      });
+      }, { runOnLimitedConnection: true });
       await node.handle("/iaogpt/federation-binary/1.0.0", async (stream, connection) => {
         const remoteLibp2pPeerId = connection.remotePeer.toString();
         const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
@@ -563,7 +563,7 @@
       if (connection.remotePeer.toString() !== body.libp2pPeerId) throw new Error("LIBP2P_REMOTE_PEER_ID_MISMATCH");
       this.libp2pPeerIds.set(peerId, connection.remotePeer);
       const signedHello = await this.createSignedHello(peerId);
-      const stream = await withTimeout(this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0"), 15000, "LIBP2P_HELLO_STREAM_TIMEOUT");
+      const stream = await withTimeout(this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true }), 15000, "LIBP2P_HELLO_STREAM_TIMEOUT");
       await sendLibp2pStreamChunks(stream, [encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))], 10000, "LIBP2P_HELLO_SEND_TIMEOUT");
       await withTimeout((async () => { for await (const _ of stream) {} })(), 10000, "LIBP2P_HELLO_RESPONSE_TIMEOUT");
       const authDeadline = Date.now() + 20000;
@@ -587,7 +587,7 @@
       if (!this.libp2pNode || !this.libp2pAuthenticatedPeers.has(peerId)) throw new Error("LIBP2P_PEER_NOT_AUTHENTICATED");
       const remoteLibp2pPeerId = this.libp2pPeerIds.get(peerId);
       if (!remoteLibp2pPeerId) throw new Error("LIBP2P_PEER_BINDING_MISSING");
-      const stream = await withTimeout(this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0"), 15000, "LIBP2P_PROTOCOL_DIAL_TIMEOUT");
+      const stream = await withTimeout(this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true }), 15000, "LIBP2P_PROTOCOL_DIAL_TIMEOUT");
       const chunks = [];
       let total = 0;
       try {
