@@ -409,7 +409,17 @@
           return result;
         })(), 15000, "LIBP2P_INBOUND_CONTROL_STREAM_TIMEOUT");
         const remoteLibp2pPeerId = connection.remotePeer.toString();
-        const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
+        // The remote peer can dial immediately after receiving our relay address,
+        // before its own signed relay-address event reaches us over Nostr. Keep
+        // this bounded control stream open briefly for that authenticated binding
+        // instead of resetting a legitimate simultaneous cross-dial.
+        const bindingDeadline = Date.now() + 10000;
+        let peerId = null;
+        while (Date.now() < bindingDeadline) {
+          peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
+          if (peerId && this.nostrDiscoveredPeers.has(peerId)) break;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
         if (!peerId || !this.nostrDiscoveredPeers.has(peerId)) throw new Error("LIBP2P_PEER_BINDING_NOT_VERIFIED");
         const responses = [];
         const channel = { readyState: "open", bufferedAmount: 0, send: value => responses.push(value), close: () => {} };
