@@ -397,6 +397,19 @@
       if (!api?.createNode || typeof api.multiaddr !== "function") throw new Error("LIBP2P_BROWSER_RUNTIME_UNAVAILABLE");
       const node = await api.createNode();
       await node.handle("/iaogpt/federation/1.0.0", async ({ stream, connection }) => {
+        const remoteLibp2pPeerId = connection.remotePeer.toString();
+        this.onStatus({
+          state: "LIBP2P_CONTROL_HANDLER_OPEN",
+          remoteLibp2pPeerId,
+          direct: connection.direct === true,
+          limited: Boolean(connection.limits)
+        });
+        stream.addEventListener?.("close", event => this.onStatus({
+          state: "LIBP2P_CONTROL_STREAM_CLOSED",
+          remoteLibp2pPeerId,
+          local: event.local === true,
+          reason: event.error?.message || null
+        }));
         const bytes = await withTimeout((async () => {
           const chunks = [];
           let total = 0;
@@ -410,7 +423,7 @@
           for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
           return result;
         })(), 15000, "LIBP2P_INBOUND_CONTROL_STREAM_TIMEOUT");
-        const remoteLibp2pPeerId = connection.remotePeer.toString();
+        this.onStatus({ state: "LIBP2P_CONTROL_REQUEST_READ", remoteLibp2pPeerId, bytes: bytes.length });
         // The remote peer can dial immediately after receiving our relay address,
         // before its own signed relay-address event reaches us over the authenticated
         // peer channel. Keep this bounded control stream open for that binding
@@ -422,19 +435,37 @@
           if (peerId && this.authenticatedPeers.has(peerId)) break;
           await new Promise(resolve => setTimeout(resolve, 50));
         }
-        if (!peerId || !this.authenticatedPeers.has(peerId)) throw new Error("LIBP2P_PEER_BINDING_NOT_VERIFIED");
+        if (!peerId || !this.authenticatedPeers.has(peerId)) {
+          this.onStatus({ state: "LIBP2P_CONTROL_BINDING_REJECTED", remoteLibp2pPeerId, peerId: peerId || null });
+          throw new Error("LIBP2P_PEER_BINDING_NOT_VERIFIED");
+        }
+        this.onStatus({ state: "LIBP2P_CONTROL_BINDING_VERIFIED", remoteLibp2pPeerId, peerId });
         const responses = [];
         const channel = { readyState: "open", bufferedAmount: 0, send: value => responses.push(value), close: () => {} };
         for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
           const packet = JSON.parse(raw);
-          await this.receive(peerId, channel, raw, "libp2p-circuit-relay-v2");
+          try {
+            await this.receive(peerId, channel, raw, "libp2p-circuit-relay-v2");
+            this.onStatus({ state: "LIBP2P_CONTROL_PACKET_ACCEPTED", remoteLibp2pPeerId, peerId, packetType: packet.type });
+          } catch (error) {
+            this.onStatus({ state: "LIBP2P_CONTROL_PACKET_REJECTED", remoteLibp2pPeerId, peerId, packetType: packet.type, reason: error?.message || String(error) });
+            throw error;
+          }
           if (packet.type === "hello") {
             const signedHello = await this.createSignedHello(peerId);
             responses.push(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }));
           }
         }
-        await sendLibp2pStreamChunks(stream, responses.map(value => encoder.encode(value + "\n")), 15000, "LIBP2P_CONTROL_RESPONSE_TIMEOUT");
+        this.onStatus({ state: "LIBP2P_CONTROL_RESPONSE_READY", remoteLibp2pPeerId, peerId, responseCount: responses.length });
+        try {
+          await sendLibp2pStreamChunks(stream, responses.map(value => encoder.encode(value + "\n")), 15000, "LIBP2P_CONTROL_RESPONSE_TIMEOUT");
+          this.onStatus({ state: "LIBP2P_CONTROL_RESPONSE_SENT", remoteLibp2pPeerId, peerId, responseCount: responses.length });
+        } catch (error) {
+          this.onStatus({ state: "LIBP2P_CONTROL_RESPONSE_SEND_FAILED", remoteLibp2pPeerId, peerId, reason: error?.message || String(error) });
+          throw error;
+        }
       }, { runOnLimitedConnection: true });
+      this.onStatus({ state: "LIBP2P_CONTROL_HANDLER_REGISTERED", protocol: "/iaogpt/federation/1.0.0" });
       await node.handle("/iaogpt/federation-binary/1.0.0", async ({ stream, connection }) => {
         const remoteLibp2pPeerId = connection.remotePeer.toString();
         const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
@@ -456,6 +487,7 @@
         stream.close();
       });
       await node.start();
+      this.onStatus({ state: "LIBP2P_NODE_STARTED", peerId: node.peerId.toString(), protocols: ["/iaogpt/federation/1.0.0", "/iaogpt/federation-binary/1.0.0"] });
       this.libp2pNode = node;
       const pendingAddresses = [...this.pendingLibp2pAddresses.entries()];
       this.pendingLibp2pAddresses.clear();
@@ -944,7 +976,10 @@
         const reconnectTimer = this.reconnectTimers.get(peerId);
         if (reconnectTimer) clearTimeout(reconnectTimer);
         this.reconnectTimers.delete(peerId);
-        this.onStatus({ state: channel ? "PEER_AUTHENTICATED" : "PEER_IDENTITY_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId), transport });
+        const authenticationState = transport === "libp2p-circuit-relay-v2"
+          ? "LIBP2P_PEER_AUTHENTICATED"
+          : channel ? "PEER_AUTHENTICATED" : "PEER_IDENTITY_AUTHENTICATED";
+        this.onStatus({ state: authenticationState, peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId), transport });
         // Nostr carries discovery and signed hello only. Application packets
         // and replication use authenticated WebRTC DataChannels or libp2p streams.
         return;
