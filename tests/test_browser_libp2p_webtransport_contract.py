@@ -300,7 +300,7 @@ def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
     assert 'fetch("./libp2p-relay-seeds.json",{cache:"no-store"})' in chat
     assert 'verificationStatus:"UNVERIFIED_SEED"' in chat
     assert 'connection.remotePeer.toString() !== candidate.peerId' in transport
-    assert 'LIBP2P_CIRCUIT_RELAY_RESERVATION_UNAVAILABLE' in transport
+    assert 'LIBP2P_NODE_READY_WITHOUT_LOCAL_RELAY' in transport
 
 
 def test_circuit_relay_allows_only_bounded_federation_control_streams():
@@ -350,7 +350,7 @@ def test_circuit_relay_control_handshake_exchanges_signed_hello_in_both_directio
 
 def test_libp2p_federation_can_start_and_exchange_relay_addresses_without_nostr_or_static_seeds():
     hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
-    start = hostless.split("async start(providedIdentity", 1)[1].split("openDb()", 1)[0]
+    start = hostless.split("async start(providedIdentity", 1)[1].split("async openDb()", 1)[0]
     relay = hostless.split("async startLibp2pRelay()", 1)[1].split("async announceLibp2pAddress", 1)[0]
     announce = hostless.split("async announceLibp2pAddress", 1)[1].split("async acceptLibp2pRelayAddress", 1)[0]
     accept = hostless.split("async acceptLibp2pRelayAddress", 1)[1].split("async sendLibp2pPacket", 1)[0]
