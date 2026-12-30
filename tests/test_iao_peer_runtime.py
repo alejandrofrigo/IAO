@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import tools.iao_peer_runtime as peer_runtime
@@ -75,12 +77,31 @@ def test_genesis_solo_initializes_offline_with_zero_peers_and_reuses_peer_identi
     assert (tmp_path / "peer-state" / "federation-node-ed25519.key").is_file()
 
 
-def test_genesis_solo_cli_is_an_offline_mode():
-    import inspect
-    source = inspect.getsource(peer_runtime.main)
-    assert '"--genesis-only"' in source
-    assert "initialize_local_genesis(args.state_dir)" in source
-    assert '"network_started": False' in source
+def test_genesis_solo_cli_is_an_offline_mode(monkeypatch, tmp_path, capsys):
+    state_dir = tmp_path / "genesis-solo"
+    monkeypatch.setattr(
+        peer_runtime.sys,
+        "argv",
+        ["iao_peer_runtime.py", "--genesis-only", "--state-dir", str(state_dir)],
+    )
+
+    assert peer_runtime.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "AUTONOMOUS_READY"
+    assert report["peer_count"] == 0
+    assert report["network_started"] is False
+    assert (state_dir / "genesis.json").is_file()
+    assert (state_dir / "federation-node-ed25519.key").is_file()
+
+
+def test_peer_runtime_consent_options_are_registered_once(monkeypatch, capsys):
+    monkeypatch.setattr(peer_runtime.sys, "argv", ["iao_peer_runtime.py", "--help"])
+    with pytest.raises(SystemExit) as error:
+        peer_runtime.main()
+    assert error.value.code == 0
+    help_text = capsys.readouterr().out
+    for option in ("--replication-consent", "--memory-sync-consent", "--storage-quota-bytes"):
+        assert help_text.count(option) == 1
 
 
 def test_basic_membership_does_not_enable_replication_memory_or_storage():
