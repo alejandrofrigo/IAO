@@ -510,3 +510,16 @@ Inspect existing peer-card/address-exchange and identity-binding modules, then i
 ### Refined next exact action
 
 Harden the existing browser peer-card and offline offer/answer envelope rather than introducing a parallel protocol: sign canonical card/offer/answer bodies with the Ed25519 identity; add bounded issuance/expiry and nonce; verify signer-key-to-PeerID binding, recipient binding, expiry, and replay before applying SDP; persist consumed invitation nonces safely; retain the existing bilateral signed BASIC handshake as the only admission gate. Do not put private keys in cards, do not treat a card as consent or membership, and do not add mandatory peers/relays. Add tamper, expiry, replay, wrong-recipient, identity-substitution and valid round-trip tests. Separately evaluate whether a compatible signed address field belongs in the native libp2p peer-card path; never mix browser SDP with native multiaddrs. Keep changes isolated and preserve all unrelated workflows.
+
+
+## Native peer-record boundary inspection — 2026-12-30T19:26Z
+
+- Reconciled live state again: PR #472 remains open/draft/unmerged at `e31c19461534d6b2d17b9d45991689f939fb67a3`; `main` remains `484aaee3b343cd963682174ae67ed6c23c57ada8`. All 15 pull_request workflows for the PR head remain completed/success.
+- Inspected `omega/persistent_independent_peers.py`: it is a local registry written only after live libp2p identity handshake and bilateral Ed25519 consent exchange. It stores validated peer-bound multiaddrs, application public key, capabilities, lease, and protocol-verified status; it is not itself a portable signed peer-card format.
+- Inspected `omega/federation_identity.py`: native Ed25519 identity persists locally with restrictive file permissions; public identity is derived from the raw public key. Inspected `omega/peer_install_authorization.py`: install grants are domain-separated Ed25519 signed and node-scoped, but they authorize release deployment only and must not be repurposed as federation membership consent.
+- Therefore keep the native libp2p path distinct from the browser WebRTC path. Any native portable invitation needs a separate narrowly scoped schema and signature domain, and must not grant install, storage, memory, or execution capabilities. Existing registry remains post-authentication state only.
+- No code or PR branch was modified in this inspection. No live independent peer has been added or accredited.
+
+### Next implementation unit
+
+Harden the browser's existing offline invitation envelope first, because its manual first-contact path is already wired into the product. Add a signed, expiring, recipient-bound envelope and durable nonce replay claim without changing the existing BASIC consent handshake. Then add a separate native invitation schema only if a real operator-driven libp2p first-contact path requires it. Test valid exchange, tampering, expiry, wrong recipient, replay after browser restart, and ensure invitation alone never creates membership or capabilities. Maintain zero mandatory bootstrap peers and keep PR #472 separate until checks and review are complete.
