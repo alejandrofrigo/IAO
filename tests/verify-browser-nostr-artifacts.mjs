@@ -3,14 +3,59 @@ import path from "node:path";
 
 const root = "artifacts/peers";
 const summaries = [];
+const peerDiagnostics = [];
 if (fs.existsSync(root)) {
   for (const entry of fs.readdirSync(root, {withFileTypes:true})) {
     if (!entry.isDirectory()) continue;
-    const file = path.join(root, entry.name, "summary.json");
-    if (fs.existsSync(file)) summaries.push(JSON.parse(fs.readFileSync(file, "utf8")));
+    const peerDir = path.join(root, entry.name);
+    const summaryFile = path.join(peerDir, "summary.json");
+    const failureFile = path.join(peerDir, "failure.txt");
+    const logsFile = path.join(peerDir, "logs.json");
+    const diagnostic = {peer:entry.name, summaryPresent:fs.existsSync(summaryFile),
+      failurePresent:fs.existsSync(failureFile), logEvents:[], failure:null};
+    if (diagnostic.summaryPresent) {
+      const summary = JSON.parse(fs.readFileSync(summaryFile, "utf8"));
+      summaries.push(summary);
+      diagnostic.peerId = summary.peerId || null;
+      diagnostic.result = summary.result || null;
+    }
+    if (diagnostic.failurePresent) {
+      diagnostic.failure = fs.readFileSync(failureFile, "utf8").slice(0, 8000);
+    }
+    if (fs.existsSync(logsFile)) {
+      try {
+        const logs = JSON.parse(fs.readFileSync(logsFile, "utf8"));
+        diagnostic.logEvents = logs.flatMap(item => {
+          const events = item?.events || item?.startupEvents || [];
+          return events.map(event => ({
+            type:event?.type || null,
+            state:event?.status?.state || null,
+            peerId:event?.status?.peerId || event?.message?.peerId || null
+          }));
+        }).slice(-120);
+      } catch (error) {
+        diagnostic.logsParseError = String(error?.message || error);
+      }
+    }
+    peerDiagnostics.push(diagnostic);
   }
 }
-if (summaries.length !== 2) throw new Error("EXPECTED_TWO_CROSS_RUNNER_PEERS:" + summaries.length);
+if (summaries.length !== 2) {
+  const diagnosticReport = {
+    schema:"IAOGPT_CROSS_RUNNER_BROWSER_DIAGNOSTIC_V1",
+    result:"INCOMPLETE",
+    expectedPeerSummaries:2,
+    observedPeerSummaries:summaries.length,
+    peers:peerDiagnostics,
+    observedAt:new Date().toISOString()
+  };
+  fs.mkdirSync("artifacts/verified", {recursive:true});
+  fs.writeFileSync("artifacts/verified/cross-runner-federation-diagnostic.json",
+    JSON.stringify(diagnosticReport,null,2));
+  console.error("IAOGPT_CROSS_RUNNER_FEDERATION_DIAGNOSTIC " + JSON.stringify(diagnosticReport));
+  throw new Error("EXPECTED_TWO_CROSS_RUNNER_PEERS:" + summaries.length +
+    ";DIAGNOSTIC_ARTIFACT:artifacts/verified/cross-runner-federation-diagnostic.json");
+}
 const [a,b] = summaries;
 const failures = [];
 if (a.peerId === b.peerId) failures.push("peer_id_not_independent");
