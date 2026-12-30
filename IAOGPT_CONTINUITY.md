@@ -320,3 +320,19 @@ Refresh PR #471's exact-head checks and cross-runner E2E. Inspect both peer logs
 - Inspected artifacts for all six PR-triggered runs: zero artifacts currently exist. No peer logs, signed handshake, or verifier evidence is available yet.
 - Push-triggered duplicate runs remain queued/pending as recorded above. This supports the interpretation that the workflows have not begun, rather than having failed tests.
 - No reruns, cancellations, workflow edits, source changes, or PR merges were performed. Continue polling existing runs; do not add duplicate work.
+
+
+## Resumption update — 2026-12-30T17:29:58.822Z
+
+### Live incorporation-path reconciliation
+
+- Re-read this checkpoint and reconciled live GitHub state. `main` remains `484aaee3b343cd963682174ae67ed6c23c57ada8`; no main commit was added.
+- PR #402 (automatic BASIC admission from the new chat) remains draft/open and stale/dirty; its bootstrap file explicitly has zero WSS relays and zero native endpoints. It cannot currently admit public visitors.
+- PR #438 contains a previously completed cross-runner browser/Nostr E2E run [52437429049](https://github.com/alejandrofrigo/IAO/actions/runs/52437429049), but its branch is divergent from current main (282 commits ahead, 8 behind) and its PR is dirty. Do not merge it as-is.
+- The current candidate is the stacked PR chain #445 → #465 → #469 → #470 → #471. PR #471 head is `c6c97b9f28665d51aa4598fc0c6fa2a07a71ee02`; it includes the newer multi-relay Nostr discovery, signed BASIC consent on the explicit New Chat action (first-send fallback), browser WebRTC, Circuit Relay v2 fallback, and the latest stream half-close correction. The bootstrap has four replaceable public Nostr relays and no native endpoints. Relay services are discovery/signaling transport only, not membership authorities.
+- Exact-head validation for #471 remains queued at this inspection: browser federation A/B [52794391807](https://github.com/alejandrofrigo/IAO/actions/runs/52794391807), Python CI [52794391891](https://github.com/alejandrofrigo/IAO/actions/runs/52794391891), quality [52794391823](https://github.com/alejandrofrigo/IAO/actions/runs/52794391823), mobile [52794392007](https://github.com/alejandrofrigo/IAO/actions/runs/52794392007), container/API [52794391864](https://github.com/alejandrofrigo/IAO/actions/runs/52794391864), and persistent worker [52794391853](https://github.com/alejandrofrigo/IAO/actions/runs/52794391853). No jobs had started; do not claim results or accreditation.
+- No product files, active workflows, PR bases, or main branch were changed in this inspection. In particular, do not create a duplicate branch/PR while this exact-head validation is queued.
+
+### Next exact action
+
+Refresh the six exact-head #471 workflows without rerunning or cancelling them. When they finish, inspect both independent peer artifacts and verifier output. Proceed only if the test proves distinct peer identities, bilateral signed BASIC consent, authenticated application messages, and successful verifier checks. If it fails, isolate the specific failure in the existing stacked branch and rerun only the affected workflow after the fix. Keep all PRs draft until their dependency chain and required checks are green; then integrate the smallest valid stack in order. Real-world operator accreditation and durable independent replication remain separate and must not be inferred from CI.
