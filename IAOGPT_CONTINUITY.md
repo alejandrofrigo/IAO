@@ -374,3 +374,14 @@ Refresh the six exact-head #471 workflows without rerunning or cancelling them. 
 - Build and publish the app/model CAR to multiple independent IPFS peers, verify provider discovery and retrieval from more than one provider, and prove continued retrieval after one provider is stopped.
 - Recruit/obtain explicit operator consent for at least two persistent external peers. Verify distinct PeerIDs, mutual signed BASIC consent, signed app messages, durable replica receipts and recovery after origin loss.
 - No source files, product branches, PRs, deployments, paid services, or running workflows were changed by this research refresh. This section is an architecture and evidence decision, not a claim of deployment.
+
+
+## Immediate status refresh — 2026-12-30
+
+- Re-read this checkpoint, then reconciled live GitHub repository, PRs #465/#469/#470/#471, and exact-head workflow runs.
+- `main` remains `484aaee3b343cd963682174ae67ed6c23c57ada8`; latest commit search returned that same SHA at the top. No product commit or deployment was made in this refresh.
+- PR #471 remains open/draft/unmerged at head `c6c97b9f28665d51aa4598fc0c6fa2a07a71ee02`, based on #470 head `5f592154c39b7f76777552d46583e6e9e59a18aa`. #470, #469, and #465 are also open/unmerged; #470/#471 remain draft and stacked. Do not merge out of order.
+- Rechecked all six exact-head #471 pull_request runs and their jobs/artifacts: E2E `52794391807`, Python CI `52794391891`, container/API `52794391864`, quality `52794391823`, mobile `52794392007`, persistent worker `52794391853`. All 10 jobs remain `queued`; zero artifacts exist. This is queue delay, neither a test failure nor a pass. No peer job has executed and no new signed peer evidence exists.
+- No workflows were cancelled, restarted, or duplicated; no PR was merged; no source or product deployment was changed. Preserve these exact runs and continue polling them.
+- Current truthful product status remains: public GitHub Pages chat is available as a hosted mirror; no independently retrievable IPFS app/model origin, two externally operated accredited peers, durable remote replica, or source-loss recovery has been proven. Do not represent IAOGPT as already 100% decentralized in production.
+- Next action: refresh these same six runs; when jobs start/finish, inspect both peer logs and verifier artifacts. Only then proceed with fixes/integration. After validation, remove the mandatory Hugging Face model-origin fallback by distributing signed content-addressed app/model artifacts through multiple independent providers, then prove retrieval after provider loss. No paid resources without explicit authorization.
