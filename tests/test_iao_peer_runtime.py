@@ -173,3 +173,28 @@ def test_bootstrap_peer_cli_is_repeatable_and_documented(monkeypatch, capsys):
         peer_runtime.main()
     assert error.value.code == 0
     assert "--bootstrap-peer MULTIADDR" in capsys.readouterr().out
+
+
+def test_first_contact_launcher_never_assumes_local_consent():
+    from tools.start_iaogpt_mesh import configure_first_contact_environment
+
+    env = {}
+    policy = configure_first_contact_environment(env)
+    assert policy["local_federation_consent"] is False
+    assert policy["replication_consent"] is False
+    assert policy["remote_consent_assumed"] is False
+    assert env["IAO_LIBP2P_FEDERATION_CONSENT"] == "0"
+    assert env["IAO_LIBP2P_CONSENT"] == "0"
+
+
+def test_first_contact_launcher_preserves_explicit_local_opt_in():
+    from tools.start_iaogpt_mesh import configure_first_contact_environment
+
+    env = {
+        "IAO_LIBP2P_FEDERATION_CONSENT": "true",
+        "IAO_LIBP2P_CONSENT": "false",
+    }
+    policy = configure_first_contact_environment(env)
+    assert policy["local_federation_consent"] is True
+    assert policy["replication_consent"] is False
+    assert policy["remote_consent_assumed"] is False
