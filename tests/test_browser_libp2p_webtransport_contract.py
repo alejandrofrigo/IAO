@@ -123,10 +123,14 @@ def test_existing_browser_federation_workflow_runs_two_independent_relay_peers()
     assert "p2p_artifact_data_plane_not_circuit_relay" in verifier
 
 
-def test_probe_can_revalidate_expired_relay_candidates_before_refreshing_manifest():
+def test_probe_rejects_expired_or_unbound_relay_candidates_before_network_dial():
     probe_e2e = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
-    assert "Date.now() >= Date.parse(bootstrap.expiresAt)" not in probe_e2e
+    assert "bootstrapExpiresAt <= now" in probe_e2e
+    assert "now - sourceObservedAt > 24 * 60 * 60 * 1000" in probe_e2e
+    assert "candidate.sourceReportSha256 === bootstrap.source.reportSha256" in probe_e2e
+    assert "Number.isFinite(Date.parse(candidate.expiresAt))" in probe_e2e
+    assert "NO_FRESH_AUTHENTICATED_DISCOVERY_CANDIDATES" in probe_e2e
     assert "Date.now()<Date.parse(manifest.expiresAt)" in app
 
 
