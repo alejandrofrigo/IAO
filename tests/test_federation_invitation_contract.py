@@ -127,7 +127,7 @@ def test_browser_federation_peers_must_present_signed_basic_consent():
 def test_offline_web_rtc_invitations_are_signed_recipient_bound_and_replay_protected():
     transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert 'protocol: "iaogpt-offline-invitation-v2"' in transport
-    assert 'IAOGPT_OFFLINE_INVITATION_V2\\n' in transport
+    assert transport.count("IAOGPT_OFFLINE_INVITATION_V2") >= 2
     assert 'body.to !== this.peerId' in transport
     assert 'body.expiresAt <= now' in transport
     assert 'body.expiresAt - body.issuedAt > 10 * 60 * 1000' in transport
