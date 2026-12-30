@@ -50,7 +50,9 @@ def verify_genesis(record: object) -> bool:
     except (KeyError, TypeError, ValueError, OSError):
         return False
 
-def initialize_genesis(state_dir: str | Path, *, identity_key_path: str | Path | None = None) -> dict[str, Any]:
+def initialize_genesis(
+    state_dir: str | Path, *, identity_key_path: str | Path | None = None,
+) -> dict[str, Any]:
     """Create/load signed local genesis without networking or known peers."""
     root = Path(state_dir)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -102,7 +104,7 @@ def initialize_genesis(state_dir: str | Path, *, identity_key_path: str | Path |
     try:
         fd = os.open(str(record_path), flags, 0o600)
     except FileExistsError:
-        return initialize_genesis(root)
+        return initialize_genesis(root, identity_key_path=identity_key_path)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(encoded)

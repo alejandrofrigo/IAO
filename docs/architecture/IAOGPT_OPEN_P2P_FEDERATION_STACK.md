@@ -4,7 +4,7 @@
 
 Build an open, permissionless-to-discover network of independently operated peers. Discovery, transport reachability, cryptographic identity, bilateral admission, capability grants, durable replication, and recovery are separate states with separate evidence.
 
-No directory, bootstrap peer, relay, GitHub workflow, or service provider is a membership authority. Bootstrap peers and relays are replaceable connectivity aids only. A peer becomes a scoped federation member only after its operator has opted in and the bilateral signed admission protocol succeeds. No remote code is installed or executed by discovery or compatibility negotiation.
+No directory, bootstrap peer, relay, GitHub workflow, or service provider is a membership authority. Bootstrap peers and relays are optional, operator-supplied, replaceable connectivity aids only. A clean install bundles no bootstrap PeerIDs or endpoints. A peer becomes a scoped federation member only after its operator has opted in and the bilateral signed admission protocol succeeds. No remote code is installed or executed by discovery or compatibility negotiation.
 
 A worldwide mesh cannot be guaranteed by software alone: nodes can be offline, firewalled, incompatible, or unwilling to participate. The system must report those conditions honestly and keep retrying within local resource limits.
 

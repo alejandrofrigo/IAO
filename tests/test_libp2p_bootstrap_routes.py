@@ -1,4 +1,4 @@
-from omega.libp2p_discovery import DEFAULT_BOOTSTRAP, MAX_BOOTSTRAP
+from omega.libp2p_discovery import DEFAULT_BOOTSTRAP
 
 
 def test_no_peer_or_bootstrap_address_is_preconfigured():

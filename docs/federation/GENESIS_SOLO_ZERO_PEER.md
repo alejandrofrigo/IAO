@@ -34,7 +34,33 @@ REPLICA_VERIFIED, or GLOBAL_MESH_OPERATIONAL.
 
 ## Verification
 
-Run: python -m pytest tests/test_genesis_mesh.py -q
+Offline Genesis Solo startup (no listener, peer, bootstrap or network):
+
+    python tools/iao_peer_runtime.py --genesis-only --state-dir ~/.local/share/iaogpt
+
+The normal persistent peer daemon initializes the same signed genesis before
+opening its libp2p host, using the same local Ed25519 application identity.
+A later peer start therefore retains the same identity. The operation is
+idempotent.
+
+Run focused tests: python -m pytest tests/test_genesis_mesh.py tests/test_iao_peer_runtime.py -q
+
+## P2P and replication handoff
+
+The persistent peer daemon calls Genesis Solo before opening listeners or
+starting discovery. A clean installation bundles no bootstrap PeerIDs or
+endpoints. Operators can supply optional, replaceable first-contact multiaddrs
+through IAO_LIBP2P_BOOTSTRAP_PEERS or exchange a peer card out of band. With no
+contact, the instance remains fully usable locally while remote discovery and
+replication remain idle.
+
+The repository contains a consent-gated libp2p replication path: Noise-secured
+streams, bilateral signed capability grants, X25519 recipient-key binding,
+Ed25519-signed application envelopes and acknowledgements, durable SQLite WAL
+outbox/inbox, retryable leases, encrypted shard storage, signed replica receipts
+and source-loss recovery. The daemon runs bounded replication work inside its
+existing cycle. This implementation is not proof of real remote replicas until
+independent persistent operators complete the exchange and source-loss recovery.
 
 Tests cover zero-peer startup, idempotence, signature/tamper detection, and
 symlink rejection. Runtime, model availability, browser persistence,

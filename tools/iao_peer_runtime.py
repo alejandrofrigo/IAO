@@ -133,6 +133,10 @@ def main() -> int:
         default=int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", "4002")),
     )
     parser.add_argument(
+        "--genesis-only", action="store_true",
+        help="create or verify local Genesis Solo state without network access",
+    )
+    parser.add_argument(
         "--run", action="store_true",
         help="start the persistent peer after a successful local preflight",
     )
