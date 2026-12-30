@@ -145,5 +145,6 @@ def test_browser_e2e_exercises_offline_invitation_tampering_and_persistent_repla
     e2e = (ROOT / "tests" / "browser-federation-e2e.mjs").read_text(encoding="utf-8")
     assert "OFFLINE_INVITATION_TAMPER_NOT_REJECTED" in e2e
     assert "OFFLINE_INVITATION_WRONG_RECIPIENT_NOT_REJECTED" in e2e
+    assert "OFFLINE_INVITATION_EXPIRY_NOT_REJECTED" in e2e
     assert "OFFLINE_INVITATION_REPLAY_NOT_REJECTED" in e2e
     assert "OFFLINE_INVITATION_REPLAY_AFTER_RESTART_NOT_REJECTED" in e2e
