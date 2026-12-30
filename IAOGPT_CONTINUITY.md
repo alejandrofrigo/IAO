@@ -336,3 +336,41 @@ Refresh PR #471's exact-head checks and cross-runner E2E. Inspect both peer logs
 ### Next exact action
 
 Refresh the six exact-head #471 workflows without rerunning or cancelling them. When they finish, inspect both independent peer artifacts and verifier output. Proceed only if the test proves distinct peer identities, bilateral signed BASIC consent, authenticated application messages, and successful verifier checks. If it fails, isolate the specific failure in the existing stacked branch and rerun only the affected workflow after the fix. Keep all PRs draft until their dependency chain and required checks are green; then integrate the smallest valid stack in order. Real-world operator accreditation and durable independent replication remain separate and must not be inferred from CI.
+
+
+## Research and deployment decision — 2026-12-30
+
+### Current live state rechecked
+
+- Product main is still 484aaee3b343cd963682174ae67ed6c23c57ada8; the public Pages site is a GitHub-hosted mirror, not a decentralized origin.
+- PR #471 remains draft/open/unmerged at c6c97b9f28665d51aa4598fc0c6fa2a07a71ee02, stacked on #470. All six exact-head workflows remain queued; the E2E jobs real-model-inference, relay-candidate-probe, and chromium-ab have not started and have emitted no artifacts. Do not merge or create a duplicate run to bypass this.
+- The #471 candidate already has the most promising browser federation vertical slice: multi-relay Nostr signaling, WebRTC DataChannel, libp2p Circuit Relay v2 fallback, signed BASIC consent and bilateral Ed25519 handshake; it also attempts content-addressed model transfer from authenticated peers and verifies SHA-256 before caching/serving.
+- Important remaining central-origin fallback: the model manifest pins Qwen2.5-0.5B to a Hugging Face URL when no authenticated peer provides the model artifact. The static web app and model manifest in this candidate are not yet published through IPFS. Main does not contain the candidate bootstrap/model manifest or its Nostr federation integration.
+- The bootstrap candidate manifest records browserVerified:false; old relay observations must remain unverified seeds. No global peer membership, persistent independent operators, durable external replica or source-loss recovery is accredited.
+
+### External technical research (official specifications/projects)
+
+- libp2p documents browser-to-browser WebRTC, with relay-assisted signaling and WebRTC Data Channels; browsers cannot open arbitrary raw TCP/UDP sockets. A relay can be replaceable transport infrastructure, not a membership authority. Sources: https://libp2p.io/docs/webrtc and https://libp2p.io/docs/browser-connectivity.
+- libp2p Kademlia DHT provides distributed peer and content routing: https://libp2p.io/docs/dht.
+- Helia is a JavaScript IPFS implementation for browsers, Service Workers, Node.js and other runtimes. IPFS content addressing allows retrieval from multiple providers: https://helia.io/ and https://docs.ipfs.tech/how-to/ipfs-in-web-apps/.
+- Browser IPFS has real constraints: browser networking is limited; browser nodes should not be assumed to provide reliably; bootstrap/delegated routing and gateway paths are replaceable routing aids, not storage guarantees. Persistent availability requires willing long-running providers and pinning/replication; IPFS does not guarantee content remains available by itself. Sources: https://docs.ipfs.tech/concepts/nodes/ and https://docs.ipfs.tech/concepts/persistence/.
+- WebLLM can execute supported open models inside a browser using WebGPU with no inference server, and offers browser cache/IndexedDB/OPFS backends. This is a strong local-first inference option, but the initial model and app assets still need distribution; first download/cache is origin-scoped. Sources: https://github.com/mlc-ai/web-llm and https://web.dev/articles/ai-chatbot-webllm.
+- Nostr relays store/forward signed events but do not guarantee delivery or retention, and relays do not replicate to each other by default. Use multiple operator-selectable relays only for replaceable bootstrap/signaling, never as the federation ledger or authority. Source: https://nostrcg.github.io/devguide/protocol/overview/.
+- Petals demonstrates collaborative BitTorrent-style model-layer serving across participant nodes, useful as a research reference for larger distributed inference, but not a browser-only drop-in. Source: https://github.com/bigscience-workshop/petals.
+
+### Selected implementation architecture
+
+1. Browser-first local inference: package the inference runtime with the app; execute locally (current pinned Transformers/WASM path, with WebLLM/WebGPU as a separately qualified adapter). No mandatory inference API.
+2. Verifiable model distribution: model weights and app release as content-addressed IPFS CARs; fetch from multiple independently operated providers via Helia/verified fetch; verify SHA-256/CID before use; peer-to-peer artifact transfer remains a fallback/acceleration path. No single Hugging Face origin, gateway, CDN, or pinning provider may be indispensable.
+3. Open federation: libp2p identity + WebRTC/WebTransport/QUIC transports, DHT peer/content routing, replaceable multi-relay Nostr signaling, direct/manual peer exchange fallback. Relay discovery never grants membership.
+4. Admission: explicit local operator consent, fresh bilateral Ed25519 challenge/response, BASIC-only capability, revocable lease; never auto-accredit from discovery or a transport handshake alone.
+5. Persistence and resilience: independently operated peers retain their own signed event log and model/content replicas; require signed replica receipts, restart persistence, and retrieval after source peer disconnects.
+6. Global publication: publish the same verified app CAR to multiple independent IPFS providers/peers and expose a content-addressed entrypoint; GitHub Pages may remain a temporary replaceable mirror only. Do not claim decentralized global deployment until the CID is independently retrievable without GitHub Pages or a single gateway.
+
+### Immediate execution gates
+
+- Preserve the six existing #471 workflows and inspect their artifacts as soon as the queue releases; do not merge the stacked PR chain until exact-head E2E and required checks pass.
+- Then integrate the browser federation chain in dependency order, deploy the validated app, and test from at least two independently controlled devices/networks.
+- Build and publish the app/model CAR to multiple independent IPFS peers, verify provider discovery and retrieval from more than one provider, and prove continued retrieval after one provider is stopped.
+- Recruit/obtain explicit operator consent for at least two persistent external peers. Verify distinct PeerIDs, mutual signed BASIC consent, signed app messages, durable replica receipts and recovery after origin loss.
+- No source files, product branches, PRs, deployments, paid services, or running workflows were changed by this research refresh. This section is an architecture and evidence decision, not a claim of deployment.
