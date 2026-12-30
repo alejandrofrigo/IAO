@@ -63,3 +63,38 @@ After every meaningful inspection, implementation, test, PR, merge, or newly dis
 ## Runtime continuity limitation
 
 The repository already contains `omega/continuity.py`, a local crash-recovery journal with hash-chained events and checkpoints. Its own module documentation explicitly limits it to a single-writer local journal; it does not establish distributed consensus or cross-operator fencing. The repository checkpoint in this file preserves conversational/repository handoff, but neither mechanism by itself proves a continuously running, decentralized IAOGPT process.
+
+
+## Resumption update — 2026-12-30T14:01:32.737Z
+
+### Live repository reconciliation
+
+- Live `main` remains `484aaee3b343cd963682174ae67ed6c23c57ada8`; latest ten-commit query confirms no newer commit. The last two main commits are `7baadd02f2758882e3d4faf324a2dc6f5b7b8f59` and `484aaee3b343cd963682174ae67ed6c23c57ada8`.
+- Checkpoint branch commit `771010281cee139f489414dd27bc5fe6a6be2832` is present and its file was fetched back successfully (blob SHA `59cc403e6330e5085bb817030cc34a6569c2879c` before this update).
+- Checkpoint-branch workflows after the file commit: quality gate run [52764664809](https://github.com/alejandrofrigo/IAO/actions/runs/52764664809) succeeded; mobile browser run [52764664826](https://github.com/alejandrofrigo/IAO/actions/runs/52764664826) succeeded; container qualification [52764664892](https://github.com/alejandrofrigo/IAO/actions/runs/52764664892) was in progress at inspection; IAO CI [52764664882](https://github.com/alejandrofrigo/IAO/actions/runs/52764664882) was pending. These are branch validation runs, not production or mainline deployment evidence.
+- Several superseded runs on the checkpoint branch's initial commit were cancelled when the checkpoint file was committed. Their `head_branch` was `ops/iaogpt-continuity`, not `main`; no evidence indicates the main-branch cycles were cancelled by this checkpoint update.
+
+### Evidence gate review: PR #464 and #468
+
+- PR #464 remains draft: https://github.com/alejandrofrigo/IAO/pull/464. It adds `omega/sovereign_six_blocks.py`, tests, and the six-block contract.
+- The gate checks six blocks and requires each criterion to carry `verified=true`, a nonempty URI, a 64-character SHA-256, timestamp and verifier string. Its own documentation explicitly says it only validates envelope structure; it does not fetch artifacts, validate signatures or independently attest evidence. Therefore it is not yet a cryptographic evidence verifier or production accreditation mechanism.
+- PR #464's original timestamp parser accepts timezone-naive timestamps. PR #468 correctly rejects timestamps without an explicit UTC offset/`Z` and adds a regression test. PR #468 remains draft and is stacked on #464: https://github.com/alejandrofrigo/IAO/pull/468. Its 13 reported checks all completed successfully, including Python 3.12/3.13, mobile Chromium, Docker, API contracts and validation.
+- PR #464 has a mixture of successful and cancelled checks across attempts; Python 3.12/3.13 succeeded on its latest listed attempt, while several jobs were cancelled. Do not call its full required validation complete based on the combined historical check list.
+- PR #464 is based on `377c03f...`; current main is two commits ahead of that base (`7baadd0...` then `484aaee...`). Rebase/update ancestry and rerun checks before any integration. Both PRs remain draft; neither was merged.
+
+### Iroh/Mainline chain inspection: PRs #451–#461
+
+- #451 adds the Iroh Python FFI transport with authenticated QUIC, signed IAOGPT hello, and optional relay URLs; its description explicitly says this is not Iroh Docs/Blobs/Gossip replication.
+- #453 adds an isolated Rust Mainline discovery sidecar; its resolver returns candidates only and explicitly grants no membership/capabilities.
+- #454 adds Iroh Docs/Blobs/Gossip and persistent local state. Its IPC only imports read-only sharing tickets; write-ticket sharing is intentionally withheld pending IAOGPT identity and bilateral BASIC authorization.
+- #455 tests two Iroh endpoints in one process, loopback-only, with restart persistence. The PR explicitly says this is not independent-machine, public Internet, NAT traversal or federation-admission evidence.
+- #456 adds a self-operated Mainline address-index service, but the implementation is not deployed; its index is documented as in-memory/ephemeral. At least one independently operated, externally reachable service and DHT bootstrap are still needed for the current resolver path.
+- #457 adds signed BEP 44 endpoint address records; #458 tests them on a local Mainline testnet and rejects signer mismatch. These do not prove public reachability.
+- #459 adds signed transport-ID-to-canonical-identity bindings and persistence in the peer ledger; this branch is separate from the #457/#458/#460 chain and must be integrated deliberately.
+- #460 only advertises explicitly operator-configured external addresses; it does not perform automatic public-IP discovery, NAT traversal or port forwarding. Its Mobile Chromium check failed twice. One inspected job log identifies `tests/browser/test_operator_identity_mobile.py::test_mobile_chromium_bootstrap_login_and_read_only_device_binding` failing at line 210: after root bootstrap and operator login, the “Vincular dispositivo primario” button remains disabled. Do not bypass the UI gate; trace the authority returned by `/v1/operator/session/status` and reconcile the test's expected state with the authorization state machine.
+- #461 adds Linux x86_64, Linux ARM64, macOS ARM64 and Windows x86_64 build matrix. Linux x86_64, Linux ARM64 and Windows x86_64 checks passed; macOS ARM64 was cancelled, so the full matrix is not yet proven.
+- The chain remains a set of draft, stacked proposals, not an integrated public federation. Mainline address-index deployment, independent operator participation, public reachability, bilateral BASIC admission, signed application exchange, and source-loss recovery remain unproven.
+
+### Next exact action
+
+Trace the #460 mobile identity-state failure end to end: inspect the API implementation of `/v1/operator/session/status`, the root/device bootstrap and login state transitions, and the browser gate logic. Determine whether the test is stale or the authorization-state mapping is wrong; fix only the actual cause on an isolated branch, preserve all existing workflows, and require the mobile test plus the full relevant quality checks to pass. Then update this checkpoint with exact commit/run evidence. Do not enable device binding merely to satisfy a test.
