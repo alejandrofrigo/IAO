@@ -192,7 +192,7 @@ try {
   const cards = await Promise.all(offlinePeers.map(peer => peer.page.evaluate(() => window.__offlineNode.createPeerCard())));
   const offer = await offlinePeers[0].page.evaluate(card => window.__offlineNode.createOfflineOffer(card), cards[1]);
   const tampered = structuredClone(offer);
-  tampered.body.to = offlinePeers[0].peerId;
+  tampered.body.description.sdp += "tampered";
   const tamperRejected = await offlinePeers[1].page.evaluate(async value => {
     try { await window.__offlineNode.acceptOfflineOffer(value); return false; }
     catch (error) { return error.message === "OFFLINE_INVITATION_INVALID_OR_EXPIRED"; }
