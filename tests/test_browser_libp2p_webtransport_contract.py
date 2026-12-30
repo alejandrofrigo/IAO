@@ -280,8 +280,8 @@ def test_browser_libp2p_runtime_listens_for_webrtc_over_circuit_relay_and_enable
     probe = (ROOT / "web" / "libp2p-browser-probe.js").read_text(encoding="utf-8")
     assert 'listen.push("/webrtc")' in entry
     assert 'dcutr: dcutr()' in entry
-    assert "/p2p-circuit/webrtc/p2p/" in probe
-    assert 'const suffix = "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId' in hostless
+    assert '"/p2p-circuit/p2p/"' in probe
+    assert 'const suffix = "/p2p-circuit/p2p/" + body.libp2pPeerId' in hostless
     assert "body.multiaddr" in hostless
     assert "item.multiaddr === relayBase" in hostless
 
