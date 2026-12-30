@@ -136,7 +136,7 @@
           this.onStatus({ state: "NOSTR_DISCOVERY_UNAVAILABLE", reason: error?.message || String(error), manualFirstContactAvailable: true });
         }
       }
-      if (this.libp2pCandidates.length && window.IAOGPT_LIBP2P_BROWSER?.createNode) {
+      if (window.IAOGPT_LIBP2P_BROWSER?.createNode) {
         this.startLibp2pRelay().catch(error => this.onStatus({ state: "LIBP2P_RELAY_UNAVAILABLE", reason: error?.message || String(error) }));
       }
       this.onStatus({
@@ -390,7 +390,7 @@
     }
 
     async startLibp2pRelay() {
-      if (this.libp2pNode || !this.libp2pCandidates.length) return;
+      if (this.libp2pNode) return;
       const api = window.IAOGPT_LIBP2P_BROWSER;
       if (!api?.createNode || typeof api.multiaddr !== "function") throw new Error("LIBP2P_BROWSER_RUNTIME_UNAVAILABLE");
       const node = await api.createNode();
@@ -417,10 +417,10 @@
         let peerId = null;
         while (Date.now() < bindingDeadline) {
           peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
-          if (peerId && this.nostrDiscoveredPeers.has(peerId)) break;
+          if (peerId && this.authenticatedPeers.has(peerId)) break;
           await new Promise(resolve => setTimeout(resolve, 50));
         }
-        if (!peerId || !this.nostrDiscoveredPeers.has(peerId)) throw new Error("LIBP2P_PEER_BINDING_NOT_VERIFIED");
+        if (!peerId || !this.authenticatedPeers.has(peerId)) throw new Error("LIBP2P_PEER_BINDING_NOT_VERIFIED");
         const responses = [];
         const channel = { readyState: "open", bufferedAmount: 0, send: value => responses.push(value), close: () => {} };
         for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
@@ -492,7 +492,10 @@
           this.onStatus({ state: "LIBP2P_RELAY_CANDIDATE_FAILED", peerId: candidate.peerId, reason: error?.message || String(error) });
         }
       }
-      if (!reserved) throw new Error("LIBP2P_CIRCUIT_RELAY_RESERVATION_UNAVAILABLE");
+      if (!reserved) {
+        this.onStatus({ state: "LIBP2P_NODE_READY_WITHOUT_LOCAL_RELAY", peerId: this.peerId, candidateCount: this.libp2pCandidates.length, inboundRelayAddressesAccepted: true });
+        return;
+      }
       this.libp2pRelayAddress = reserved.address;
       this.libp2pRelayPeerId = reserved.relayPeerId;
       this.onStatus({
@@ -509,7 +512,7 @@
         relayPeerId: reserved.relayPeerId,
         multiaddr: reserved.address
       });
-      for (const peerId of this.nostrDiscoveredPeers) {
+      for (const peerId of this.authenticatedPeers) {
         this.announceLibp2pAddress(peerId).catch(error => this.onStatus({ state: "LIBP2P_RELAY_ANNOUNCEMENT_FAILED", peerId, reason: error?.message || String(error) }));
       }
       for (const [peerId, record] of this.pendingLibp2pAddresses) {
@@ -519,7 +522,7 @@
     }
 
     async announceLibp2pAddress(peerId) {
-      if (!this.libp2pNode || !this.libp2pRelayAddress || !this.nostrDiscoveredPeers.has(peerId)) return false;
+      if (!this.libp2pNode || !this.libp2pRelayAddress || !this.authenticatedPeers.has(peerId)) return false;
       const body = {
         id: crypto.randomUUID(),
         from: this.peerId,
@@ -531,13 +534,18 @@
       };
       const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
       const record = { body, publicKey, signature: await this.sign(body) };
-      await this.broadcastSignal(peerId, { kind: "libp2p-relay-address", record });
-      this.onStatus({ state: "LIBP2P_RELAY_ADDRESS_SHARED", peerId, relayPeerId: this.libp2pRelayPeerId });
+      const channel = this.peers.get(peerId)?._iaoChannel;
+      if (channel?.readyState === "open") {
+        channel.send(JSON.stringify({ type: "libp2p_relay_address", record }));
+      } else {
+        await this.broadcastSignal(peerId, { kind: "libp2p-relay-address", record });
+      }
+      this.onStatus({ state: "LIBP2P_RELAY_ADDRESS_SHARED", peerId, relayPeerId: this.libp2pRelayPeerId, transport: channel?.readyState === "open" ? "authenticated-webrtc-datachannel" : "signaling-fallback" });
       return true;
     }
 
     async acceptLibp2pRelayAddress(peerId, record) {
-      if (!this.nostrDiscoveredPeers.has(peerId) || !await this.verifyControl(peerId, record)) {
+      if (!this.authenticatedPeers.has(peerId) || !await this.verifyControl(peerId, record)) {
         throw new Error("LIBP2P_RELAY_ADDRESS_SIGNATURE_INVALID");
       }
       const body = record.body;
@@ -545,10 +553,7 @@
       const relayBase = typeof body.multiaddr === "string" && body.multiaddr.endsWith(suffix)
         ? body.multiaddr.slice(0, -suffix.length)
         : "";
-      const candidate = this.libp2pCandidates.find(item =>
-        item.peerId === body.relayPeerId && item.multiaddr === relayBase
-      );
-      if (!candidate || body.from !== peerId || body.expiresAt <= Date.now() ||
+      if (body.from !== peerId || body.expiresAt <= Date.now() ||
           typeof body.libp2pPeerId !== "string" || !relayBase ||
           !body.multiaddr.includes("/p2p/" + body.relayPeerId + "/p2p-circuit/p2p/")) {
         throw new Error("LIBP2P_RELAY_ADDRESS_INVALID");
@@ -890,6 +895,10 @@
       if (typeof raw !== "string" || encoder.encode(raw).length > MAX_MESSAGE_BYTES) return;
       const msg = JSON.parse(raw);
       if (!channel && msg.type !== "hello" && transport !== "libp2p-circuit-relay-v2") return;
+      if (msg.type === "libp2p_relay_address") {
+        await this.acceptLibp2pRelayAddress(peerId, msg.record);
+        return;
+      }
       if (msg.type === "hello") {
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
         const derivedId = await digest(b64ToBytes(msg.publicKey));
@@ -905,6 +914,7 @@
         }
         this.authenticatedPeers.add(peerId);
         if (transport === "libp2p-circuit-relay-v2") this.libp2pAuthenticatedPeers.add(peerId);
+        if (this.libp2pRelayAddress) this.announceLibp2pAddress(peerId).catch(error => this.onStatus({ state: "LIBP2P_RELAY_ANNOUNCEMENT_FAILED", peerId, reason: error?.message || String(error) }));
         this.reconnectAttempts.delete(peerId);
         const reconnectTimer = this.reconnectTimers.get(peerId);
         if (reconnectTimer) clearTimeout(reconnectTimer);
