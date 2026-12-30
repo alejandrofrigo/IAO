@@ -548,3 +548,19 @@ Inspect the browser test harness and add focused adversarial tests for the v2 in
 - Current workflow set is associated with the PR synthetic merge ref whose `head_sha` is `d5dc68a3ddfd4001c5484b0f6941cd99b06798a9` (the branch head itself is `43813b199acfdd30dedc0243d9a55499d8becef9)). Latest listed runs include browser federation A-B E2E `52822279380` (queued), native transport interoperability `52822279235` (in progress), public discovery `52822279287` (queued), native P2P/Tor `52822279286` (queued), persistent worker `52822279243` (queued), and Termux `52822279302` (queued). Several other runs for the same latest synthetic ref were still queued or were cancelled by concurrency; refresh before reporting final status.
 - No workflow result yet establishes that the newly added adversarial invitation tests pass. Inspect the latest browser E2E run and Python/quality/mobile suites after completion. If the new E2E test fails, fix the precise cause only after all current runs finish; then allow one complete validation pass without further branch writes.
 - No merge, production deployment, independent remote peer accreditation, or durable remote replication claim. The continuity file was updated and must be fetched back for verification after this commit.
+
+
+## Latest validation result and exact browser failure — 2026-12-30
+
+- Re-read this continuity file and reconciled PR #472 live: open, draft, unmerged; branch head `43813b199acfdd30dedc0243d9a55499d8becef9`; base `main` SHA `484aaee3b343cd963682174ae67ed6c23c57ada8`.
+- Latest synthetic PR workflow head `d5dc68a3ddfd4001c5484b0f6941cd99b06798a9`:
+  - Browser federation A-B E2E run `52822279380`: FAILURE. Job `163510763016`, step “Run isolated browser A-B federation test”. Log reports `ReferenceError: g is not defined` in the inline `b64` helper at `tests/browser-federation-e2e.mjs:208`. This is a test helper defect before expiry/replay checks complete; do not attribute it to the protocol itself.
+  - Native peer transport interoperability `52822279235`: SUCCESS.
+  - Termux qualification `52822279302`: SUCCESS.
+  - Persistent worker contract `52822279243`: SUCCESS.
+  - Public P2P discovery `52822279287`: SUCCESS as a workflow, but not proof of live independent peers; inspect its artifact before any network claims.
+  - Native P2P/Tor run `52822279286`: still QUEUED at last observation.
+  - Several CI/quality/build/publish/deployment runs for this synthetic head were CANCELLED by concurrency; do not count them as passing.
+- Exact faulty test helper currently contains regex literals `/\\\\+/g` and `/\\\\//g` in the fetched JS source; the second is parsed such that `g` becomes an identifier. Correct with non-regex replacement such as `.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")`. Also verify the test's signature uses the exact production domain-separated canonical serialization, not `JSON.stringify`, when constructing a valid expired envelope. The expiry precheck currently runs before signature verification, but tests should still be semantically accurate.
+- Do not edit PR branch while any latest-head workflows remain queued/in progress. Once all settle, fix this precise browser test helper and strengthen negative cases: wrong-recipient should be a genuinely signed envelope for another recipient, identity substitution must be rejected, and fresh-instance replay test must open the same IndexedDB database with the real persistent schema. Then trigger one validation pass and do not push again until it completes.
+- No merge, deployment, independent peer accreditation, or durable remote replication proof. `main` unchanged.
