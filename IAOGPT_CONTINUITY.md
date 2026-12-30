@@ -642,3 +642,18 @@ Wait for all checks on exact head `64b624d407928cf2ccf3a294d4dc7a1bc69e8f41` to 
 - Current snapshot: 5 checks completed successfully (`test`, `build`, persistent deployment controller validation, peer package, and invitation contract); 17 checks in progress; 4 queued; 4 intentionally skipped. No failed check at this refresh. These are intermediate results, not a complete validation pass.
 - The Chromium A/B E2E, Python 3.12/3.13 suites, API contract, native P2P/Tor, public DHT discovery, and platform/runtime checks remain active or queued. Do not push another product commit until they settle.
 - Next: refresh the same exact-head checks, inspect any failures and the public-discovery artifact, then update this checkpoint with final results. Do not infer persistent global operation from CI jobs or ephemeral test peers.
+
+
+## Browser federation E2E runtime defect — 2026-12-30T19:45Z
+
+- Exact prior head `64b624d407928cf2ccf3a294d4dc7a1bc69e8f41` validation exposed a new concrete browser test defect: Playwright v1 current `page.evaluate` accepts one argument payload, but `tests/browser-federation-e2e.mjs` passed multiple positional arguments.
+- Failure evidence: browser A-B run [52825824355](https://github.com/alejandrofrigo/IAO/actions/runs/52825824355), job [163522812545](https://github.com/alejandrofrigo/IAO/actions/runs/52825824355/job/163522812545), error at line 201: `Too many arguments. If you need to pass more than 1 argument to the function wrap them in an object.`
+- Fixed all three multi-argument evaluate calls in one narrow test-only commit:
+  - `e5b082a61795a0d4d7bf53149c0a2e1500483f33` — convert duplicate-count, close-peer and wrong-recipient test calls to a single object argument.
+- Fetched the updated file back from the branch and verified blob `f02395db7d0f0ecb1ef6b5e2d863eb186a824bec`. PR #472 now points to this head, remains draft/open/unmerged. At first refresh, GitHub had not yet published checks for the new head; do not count validation as passed.
+- Public discovery workflow [52825824215](https://github.com/alejandrofrigo/IAO/actions/runs/52825824215) succeeded. Its job executed public DHT contact, authenticated-dial candidate selection, discovery evidence manifest validation, and uploaded artifacts:
+  - public discovery manifest [18271162690](https://github.com/alejandrofrigo/IAO/actions/runs/52825824215/artifacts/18271162690), SHA-256 `9ba56c605c1a47e7503d7f3008462028f6ff4ab407b3d0c959017297c4050a85`;
+  - signed replication cycle [18272285644](https://github.com/alejandrofrigo/IAO/actions/runs/52825824215/artifacts/18272285644), SHA-256 `00b94e837bfbb9a65461361ef3a613b4a67f4a4992581ee36914b8c1d1ee6b12`;
+  - sovereign continuous cycle [18270903325](https://github.com/alejandrofrigo/IAO/actions/runs/52825824215/artifacts/18270903325), SHA-256 `19a42bc3fb84796ec3a2313a5aec6a13c104ac3f5c6dd00ea00b6a15e86581e9`.
+- Workflow success proves the scheduled discovery procedure and evidence packaging ran, not that a durable global IAOGPT mesh or remote replica exists. The hosted runner was ephemeral. Next inspect manifest contents and distinguish DHT reachable peers, authenticated peers, and IAOGPT-admitted peers.
+- The next functional work after browser E2E validation is to improve actual peer-independent network bootstrap and discovery semantics, not to expand accreditation tests. No general two-operator gate.
