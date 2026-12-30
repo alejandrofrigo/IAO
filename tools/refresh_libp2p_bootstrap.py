@@ -42,9 +42,9 @@ def build_manifest(
             and isinstance(webrtc_addresses, list)
             and any(
                 isinstance(address, str)
-                and address.endswith("/p2p-circuit/webrtc/p2p/" + local_peer_id)
+                and address.endswith("/p2p-circuit/p2p/" + local_peer_id)
                 and isinstance(peer_id, str)
-                and ("/p2p/" + peer_id + "/p2p-circuit/webrtc/p2p/") in address
+                and ("/p2p/" + peer_id + "/p2p-circuit/p2p/") in address
                 for address in webrtc_addresses
             )
         )
