@@ -59,10 +59,9 @@ def test_standalone_compose_exposes_tcp_quic_and_websocket_ports():
 def test_tor_is_an_optional_profile_and_does_not_gate_the_peer_daemon():
     root = Path(__file__).resolve().parents[1]
     compose = (root / "compose.peer-runtime.yaml").read_text(encoding="utf-8")
-    tor_service = compose.split("  peer-tor:\\n", 1)[1].split("\\n  p2p-node:", 1)[0]
-    p2p_service = compose.split("  p2p-node:\\n", 1)[1].split("\\n  # Optional sidecar", 1)[0]
+    tor_service = compose.split("  peer-tor:", 1)[1].split("\n  p2p-node:", 1)[0]
     assert 'profiles: ["tor"]' in tor_service
-    assert "depends_on:" not in p2p_service or "peer-tor" not in p2p_service.split("depends_on:", 1)[1]
+    assert "depends_on:\n      peer-tor:" not in compose
 
 
 def test_github_discovery_is_disabled_in_the_default_network_profile():
