@@ -45,7 +45,8 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     assert "connectionEncrypters: [noise()]" in entry
     assert "connectionEncryption:" not in entry
     hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
-    assert "async (stream, connection) =>" in hostless
+    assert hostless.count('async ({ stream, connection }) =>') == 2
+    assert "async (stream, connection) =>" not in hostless
     assert "sendLibp2pStreamChunks" in hostless
     assert "stream.send(" in hostless
     assert "stream.close()" in hostless
