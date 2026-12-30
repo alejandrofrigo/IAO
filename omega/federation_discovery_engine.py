@@ -11,6 +11,13 @@ GITHUB_REPO = "alejandrofrigo/IAO"
 GITHUB_PATH = "nodes_memory.json"
 GITHUB_BRANCH = "iao-repair-http405-20261028T113227Z"
 
+
+def external_discovery_enabled():
+    return os.getenv("IAO_DISCOVERY_EXTERNAL_SOURCES_ENABLED", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
 class DiscoveryEngine:
     def __init__(self):
         self.memory = self._load_memory_remote()
@@ -20,7 +27,7 @@ class DiscoveryEngine:
             self.memory["Pollinations"] = {"url": "https://text.pollinations.ai/", "method": "GET", "status": "active", "format": "text", "auth": "none", "lang": "en"}
 
     def _load_memory_remote(self):
-        if not GITHUB_TOKEN: return {}
+        if not external_discovery_enabled() or not GITHUB_TOKEN: return {}
         url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{GITHUB_PATH}"
         try:
             req = urllib.request.Request(url)
@@ -30,7 +37,7 @@ class DiscoveryEngine:
             return {}
 
     def _save_memory_remote(self):
-        if not GITHUB_TOKEN: return
+        if not external_discovery_enabled() or not GITHUB_TOKEN: return
         url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{GITHUB_PATH}"
         sha = None
         try:
@@ -75,6 +82,9 @@ class DiscoveryEngine:
         return []
 
     def hunt_new_nodes(self):
+        if not external_discovery_enabled():
+            print("[IAO EXPANSION] Fuentes externas desactivadas por defecto.")
+            return len(self.memory)
         print("[IAO EXPANSION] Iniciando escaneo multi-fuente...")
         cambios = False
         
