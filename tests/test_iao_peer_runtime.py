@@ -101,7 +101,11 @@ def test_peer_runtime_consent_options_are_registered_once(monkeypatch, capsys):
     assert error.value.code == 0
     help_text = capsys.readouterr().out
     for option in ("--replication-consent", "--memory-sync-consent", "--storage-quota-bytes"):
-        assert help_text.count(option) == 1
+        option_lines = [
+            line for line in help_text.splitlines()
+            if line.strip().startswith(option)
+        ]
+        assert len(option_lines) == 1
 
 
 def test_basic_membership_does_not_enable_replication_memory_or_storage():
