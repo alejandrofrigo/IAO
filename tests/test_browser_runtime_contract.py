@@ -43,7 +43,7 @@ def test_model_integrity_is_streaming_and_fails_closed_on_hash_mismatch():
 
 def test_service_worker_caches_local_runtime_and_wasm_assets():
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
-    assert 'const CACHE = CACHE_PREFIX + "v17"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v18"' in worker
     assert '"./iaogpt-model-manifest.json"' in worker
     assert '"./p2p-artifact-transfer.js"' in worker
     assert '"./iao-transformers.bundle.js"' in worker
