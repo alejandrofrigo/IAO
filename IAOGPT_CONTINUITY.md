@@ -129,3 +129,19 @@ Trace the #460 mobile identity-state failure end to end: inspect the API impleme
 ### Next exact action
 
 Refresh PR #469's checks and run [52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521). If the A/B relay authentication and artifact verifier pass, inspect their artifacts for distinct PeerIDs, bilateral signed BASIC consent, and signed application exchange before updating any accreditation. If they fail, read both peer logs and verifier diagnostics, isolate the next protocol defect, and keep both PRs draft. Do not claim admission, durable replication or production from this relay-handshake fix alone.
+
+
+## PR #469 validation refresh — 2026-12-30T14:08:16.810Z
+
+- Exact tested head remains `ceed6f65b1164960fecd7ce7d928a289d8678b8e`.
+- Passed:
+  - Mobile Chromium identity integration: [run 52766118739](https://github.com/alejandrofrigo/IAO/actions/runs/52766118739).
+  - IAO quality gate validation: [run 52766118619](https://github.com/alejandrofrigo/IAO/actions/runs/52766118619).
+  - Browser local A/B test, relay-candidate probe and real local model inference are completed successfully within [browser federation run 52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521).
+- Still running at this refresh:
+  - Independent cross-runner peer A (job `163319572357`) is executing the two-independent-browser-peers relay test.
+  - Independent cross-runner peer B (job `163319572430`) has completed checkout, dependency install and browser bundle build; Chromium installation is running.
+  - Python 3.12/3.13 complete test suites: [run 52766118610](https://github.com/alejandrofrigo/IAO/actions/runs/52766118610).
+  - Container build and API/worker identity tests: [run 52766118971](https://github.com/alejandrofrigo/IAO/actions/runs/52766118971).
+- The independent-peer verifier has not run yet; it is gated on both peer jobs. No cross-runner success can be claimed at this time.
+- Next: refresh these same runs; inspect both peer logs and verifier artifact once produced. Keep PR #469 draft and do not merge parent #465 until the cross-runner proof and all required checks are green.
