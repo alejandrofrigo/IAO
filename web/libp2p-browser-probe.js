@@ -20,7 +20,7 @@
           let relayMultiaddrs = [];
           while (Date.now() < relayDeadline) {
             relayMultiaddrs = node.getMultiaddrs().map(address => address.toString())
-              .filter(address => address.includes("/p2p-circuit/webrtc/p2p/" + node.peerId.toString()));
+              .filter(address => address.includes("/p2p-circuit/p2p/" + node.peerId.toString()));
             if (relayMultiaddrs.length) break;
             await new Promise(resolve => setTimeout(resolve, 250));
           }
