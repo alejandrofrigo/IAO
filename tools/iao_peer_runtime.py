@@ -155,6 +155,10 @@ def configure_bootstrap_peers(environ, peer_addresses):
         raise ValueError("BOOTSTRAP_PEERS_MUST_BE_A_LIST")
     if len(peer_addresses) > 8:
         raise ValueError("TOO_MANY_BOOTSTRAP_PEERS")
+    if not peer_addresses:
+        return []
+    if any(not isinstance(address, str) for address in peer_addresses):
+        raise ValueError("BOOTSTRAP_MULTIADDR_INVALID")
     validated = _validate_bootstrap(list(peer_addresses))
     unique_requested = list(dict.fromkeys(peer_addresses))
     if len(validated) != len(unique_requested):
