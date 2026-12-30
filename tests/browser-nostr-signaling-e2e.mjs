@@ -195,13 +195,15 @@ try {
     120000
   );
   const authenticated = await waitFor(events =>
-    events.some(event => event.type === "status" && event.status.state === "PEER_AUTHENTICATED" &&
+    events.some(event => event.type === "status" &&
+      ["PEER_AUTHENTICATED", "PEER_IDENTITY_AUTHENTICATED"].includes(event.status.state) &&
       event.status.peerId !== started.peerId),
-    "CROSS_RUNNER_PEER_AUTHENTICATION",
+    "CROSS_RUNNER_SIGNED_IDENTITY_AUTHENTICATION",
     600000
   );
   const authEvent = authenticated.find(event =>
-    event.type === "status" && event.status.state === "PEER_AUTHENTICATED" &&
+    event.type === "status" &&
+    ["PEER_AUTHENTICATED", "PEER_IDENTITY_AUTHENTICATED"].includes(event.status.state) &&
     event.status.peerId !== started.peerId
   );
   const remotePeerId = authEvent.status.peerId;
