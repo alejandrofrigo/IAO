@@ -310,3 +310,13 @@ Refresh PR #471's exact-head checks and cross-runner E2E. Inspect both peer logs
 - Push-event duplicate runs: CI [52794339614](https://github.com/alejandrofrigo/IAO/actions/runs/52794339614) and container [52794339721](https://github.com/alejandrofrigo/IAO/actions/runs/52794339721) queued; quality [52794339629](https://github.com/alejandrofrigo/IAO/actions/runs/52794339629) and mobile [52794339590](https://github.com/alejandrofrigo/IAO/actions/runs/52794339590) pending. Exact-head check API still reports 16 checks queued/pending, zero completed.
 - Interpretation: this is a GitHub Actions scheduling/runner queue delay, not a test failure and not a pass. No independent peer jobs have started, so there are no fresh peer artifacts or verifier result. Do not create further duplicate runs, rerun, cancel, or alter workflows to force progress. Preserve all existing attempts.
 - No source changes or PR merges in this refresh. Continue by polling these same run IDs, then inspect exact-head results and cross-runner evidence once jobs actually start.
+
+
+## IAOGPT resume refresh — job-level inspection
+
+- Re-read continuity checkpoint and refreshed PRs #465/#469/#470/#471, main, PR and push run collections for #471 head `c6c97b9f28665d51aa4598fc0c6fa2a07a71ee02`.
+- Main remains `484aaee3b343cd963682174ae67ed6c23c57ada8`. PR #465 open/not merged; #469/#470/#471 open, draft, not merged. #471 remains stacked on #470 with unchanged head/base.
+- Inspected job-level state for all six PR-triggered workflows. E2E jobs `real-model-inference`, `relay-candidate-probe`, and `chromium-ab` are all queued. Python 3.12/3.13, API contract, Docker build, quality validation, mobile Chromium, and persistent worker contract jobs are also all queued. None has a start timestamp or completed conclusion.
+- Inspected artifacts for all six PR-triggered runs: zero artifacts currently exist. No peer logs, signed handshake, or verifier evidence is available yet.
+- Push-triggered duplicate runs remain queued/pending as recorded above. This supports the interpretation that the workflows have not begun, rather than having failed tests.
+- No reruns, cancellations, workflow edits, source changes, or PR merges were performed. Continue polling existing runs; do not add duplicate work.
