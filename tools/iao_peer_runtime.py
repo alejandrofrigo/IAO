@@ -143,6 +143,26 @@ def configure_runtime_consents(environ, *, basic_consent, replication_consent=Fa
             "memory_sync_consent": memory_sync_consent, "storage_quota_bytes": storage_quota_bytes}
 
 
+def configure_bootstrap_peers(environ, peer_addresses):
+    """Store operator-supplied, replaceable first-contact routes only.
+
+    A route is not an identity assertion, membership grant, or consent. The
+    libp2p handshake still authenticates the PeerID embedded in each address.
+    """
+    from omega.libp2p_discovery import _validate_bootstrap
+
+    if not isinstance(peer_addresses, (list, tuple)):
+        raise ValueError("BOOTSTRAP_PEERS_MUST_BE_A_LIST")
+    if len(peer_addresses) > 8:
+        raise ValueError("TOO_MANY_BOOTSTRAP_PEERS")
+    validated = _validate_bootstrap(list(peer_addresses))
+    unique_requested = list(dict.fromkeys(peer_addresses))
+    if len(validated) != len(unique_requested):
+        raise ValueError("BOOTSTRAP_MULTIADDR_INVALID")
+    environ["IAO_LIBP2P_BOOTSTRAP_PEERS"] = json.dumps(validated, separators=(",", ":"))
+    return validated
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -181,7 +201,16 @@ def main() -> int:
         "--consent", action="store_true",
         help="explicitly opt this local operator into base bilateral federation admission",
     )
+    parser.add_argument(
+        "--bootstrap-peer", action="append", default=[], metavar="MULTIADDR",
+        help="optional operator-supplied libp2p first-contact route; repeat for alternatives",
+    )
     args = parser.parse_args()
+    if args.bootstrap_peer:
+        try:
+            configure_bootstrap_peers(os.environ, args.bootstrap_peer)
+        except ValueError as error:
+            parser.error(str(error))
     if args.genesis_only and args.run:
         parser.error("--genesis-only cannot be combined with --run")
     if args.genesis_only and (args.replication_consent or args.memory_sync_consent or args.storage_quota_bytes):
