@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
+from omega.genesis_mesh import initialize_genesis  # noqa: E402
 from omega.operator_control_identity import (  # noqa: E402
     load_or_create_operator_control_key, operator_control_identity,
 )
@@ -365,6 +366,8 @@ async def _run():
         identity_path, create_identity_from_seed, load_identity, save_identity,
     )
     app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
+    # Signed Genesis Solo state is durable before host listening/discovery.
+    initialize_genesis(state_root, identity_key_path=state_root / "federation-node-ed25519.key")
     operator_control_key = None
     local_operator_control_identity = None
     operator_control_key_error = None

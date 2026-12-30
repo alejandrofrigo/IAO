@@ -63,3 +63,21 @@ def test_preflight_rejects_conflicting_websocket_port(monkeypatch, tmp_path):
     report = peer_runtime.preflight(tmp_path / "peer-state", 4001, 4001)
     assert report["status"] == "BLOCKED_LOCAL_PREREQUISITES"
     assert report["checks"]["websocket_port_error"] == "WEBSOCKET_LISTEN_PORT_INVALID"
+
+
+def test_genesis_solo_initializes_offline_with_zero_peers_and_reuses_peer_identity(tmp_path):
+    first = peer_runtime.initialize_local_genesis(tmp_path / "peer-state")
+    second = peer_runtime.initialize_local_genesis(tmp_path / "peer-state")
+    assert first == second
+    assert first["body"]["peer_count"] == 0
+    assert first["body"]["bootstrap_required"] is False
+    assert (tmp_path / "peer-state" / "genesis.json").is_file()
+    assert (tmp_path / "peer-state" / "federation-node-ed25519.key").is_file()
+
+
+def test_genesis_solo_cli_is_an_offline_mode():
+    import inspect
+    source = inspect.getsource(peer_runtime.main)
+    assert '"--genesis-only"' in source
+    assert "initialize_local_genesis(args.state_dir)" in source
+    assert '"network_started": False' in source

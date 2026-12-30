@@ -111,6 +111,13 @@ def preflight(
     }
 
 
+def initialize_local_genesis(state_dir: str | Path) -> dict[str, Any]:
+    """Initialize signed local Genesis Solo state without opening a network."""
+    from omega.genesis_mesh import initialize_genesis
+    state = Path(state_dir).expanduser()
+    return initialize_genesis(state, identity_key_path=state / "federation-node-ed25519.key")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -134,6 +141,12 @@ def main() -> int:
         help="explicitly opt this local operator into base bilateral federation admission",
     )
     args = parser.parse_args()
+    if args.genesis_only and args.run:
+        parser.error("--genesis-only cannot be combined with --run")
+    if args.genesis_only:
+        record = initialize_local_genesis(args.state_dir)
+        print(json.dumps({"schema": "IAOGPT_GENESIS_SOLO_STARTUP_V1", "status": "AUTONOMOUS_READY", "peer_count": 0, "network_started": False, "genesis_id": record["genesis_id"], "identity_fingerprint": record["body"]["identity_fingerprint"]}, sort_keys=True, indent=2))
+        return 0
     if args.run and not args.consent:
         parser.error("--run requires --consent; no remote peer is enrolled unilaterally")
     report = preflight(args.state_dir, args.port, args.websocket_port)

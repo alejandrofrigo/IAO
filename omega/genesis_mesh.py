@@ -50,14 +50,14 @@ def verify_genesis(record: object) -> bool:
     except (KeyError, TypeError, ValueError, OSError):
         return False
 
-def initialize_genesis(state_dir: str | Path) -> dict[str, Any]:
+def initialize_genesis(state_dir: str | Path, *, identity_key_path: str | Path | None = None) -> dict[str, Any]:
     """Create/load signed local genesis without networking or known peers."""
     root = Path(state_dir)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if root.is_symlink() or not root.is_dir():
         raise RuntimeError("GENESIS_STATE_DIR_MUST_BE_LOCAL_DIRECTORY")
     os.chmod(root, 0o700)
-    key = load_or_create_key(root / KEY_NAME)
+    key = load_or_create_key(identity_key_path or root / KEY_NAME)
     public_raw = key.public_key().public_bytes(
         encoding=serialization.Encoding.Raw,
         format=serialization.PublicFormat.Raw,

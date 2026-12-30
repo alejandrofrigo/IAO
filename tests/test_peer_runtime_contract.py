@@ -75,3 +75,18 @@ def test_ephemeral_ci_runner_is_never_claimed_as_a_persistent_federation_peer():
     assert "Execute standalone/local mode when SSH is not configured" not in workflow
     assert "tools/deploy_persistent_onion.py --mode standalone-or-local" not in workflow
 
+
+
+def test_genesis_solo_is_wired_into_peer_daemon_before_network_start():
+    daemon = (ROOT / "tools/iao_libp2p_federation_node.py").read_text(encoding="utf-8")
+    launcher = (ROOT / "tools/iao_peer_runtime.py").read_text(encoding="utf-8")
+    assert "initialize_genesis(" in daemon
+    assert "identity_key_path=state_root /" in daemon
+    assert '"--genesis-only"' in launcher
+    assert "network_started" in launcher
+
+
+def test_clean_install_has_no_preconfigured_bootstrap_peer_ids():
+    discovery = (ROOT / "omega/libp2p_discovery.py").read_text(encoding="utf-8")
+    assert "DEFAULT_BOOTSTRAP: tuple[str, ...] = ()" in discovery
+    assert "bootstrap.libp2p.io/p2p/" not in discovery

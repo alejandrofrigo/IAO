@@ -63,6 +63,10 @@ def main() -> int:
         )
         return 2
 
+    # Create signed Genesis Solo state locally before loading the network daemon.
+    from omega.genesis_mesh import initialize_genesis
+    initialize_genesis(state_dir, identity_key_path=state_dir / "federation-node-ed25519.key")
+
     # Import only after the local first-contact policy is established because
     # the daemon reads its environment-backed policy at module import time.
     daemon = importlib.import_module("iao_libp2p_federation_node")
