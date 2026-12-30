@@ -300,3 +300,19 @@ def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
     assert 'verificationStatus:"UNVERIFIED_SEED"' in chat
     assert 'connection.remotePeer.toString() !== candidate.peerId' in transport
     assert 'LIBP2P_CIRCUIT_RELAY_RESERVATION_UNAVAILABLE' in transport
+
+
+def test_circuit_relay_allows_only_bounded_federation_control_streams():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    control_handler = hostless.split('await node.handle("/iaogpt/federation/1.0.0"', 1)[1].split(
+        'await node.handle("/iaogpt/federation-binary/1.0.0"', 1
+    )[0]
+    binary_handler = hostless.split('await node.handle("/iaogpt/federation-binary/1.0.0"', 1)[1].split(
+        "await node.start();", 1
+    )[0]
+    assert "runOnLimitedConnection: true" in control_handler
+    assert "runOnLimitedConnection: true" not in binary_handler
+    assert 'dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true })' in hostless
+    assert 'dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true })' in hostless
+    assert 'dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation-binary/1.0.0")' in hostless
+    assert "LIBP2P_FEDERATION_FRAME_TOO_LARGE" in hostless
