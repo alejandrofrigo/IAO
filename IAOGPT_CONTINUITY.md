@@ -230,3 +230,30 @@ Refresh PR #470's checks and the newly triggered browser federation E2E. Inspect
 - Fresh CI [52768131430](https://github.com/alejandrofrigo/IAO/actions/runs/52768131430), mobile integration [52768131495](https://github.com/alejandrofrigo/IAO/actions/runs/52768131495), quality gate [52768131453](https://github.com/alejandrofrigo/IAO/actions/runs/52768131453), and container qualification [52768131420](https://github.com/alejandrofrigo/IAO/actions/runs/52768131420) were in progress. Persistent worker contract [52768131416](https://github.com/alejandrofrigo/IAO/actions/runs/52768131416) passed.
 - Mainline scheduled public P2P discovery run [52768080277](https://github.com/alejandrofrigo/IAO/actions/runs/52768080277) remains in progress and was not interrupted.
 - Next: await fresh E2E peer artifacts; the diagnostic instrumentation should now expose whether remote relay address receipt occurs, whether the relay dial begins, and the exact rejection/dial failure reason if it does not.
+
+
+## Scheduled execution update — 2026-12-30T14:48Z
+
+### Live reconciliation
+
+- Re-read this handoff from `ops/iaogpt-continuity` before inspection.
+- Live `main` HEAD remains `484aaee3b343cd963682174ae67ed6c23c57ada8` (PR #467 merge). The commit metadata and push-run listing were fetched again. CI/quality/container/mobile runs associated with the checkpoint branch commit include cancelled attempts; IAO CI and several scheduled main workflows succeeded. Do not treat cancelled branch runs as mainline failures.
+- Open PR search refreshed: #470, #469, #468, #465, #464, #463, #462, #451–#461, #449, #448, #445, #438, #443, #440, #436, #435, #402 and older items remain open. No PR was merged or modified in this execution.
+- Open issues refreshed: #452 (native Iroh Mainline DHT + durable replication), #450 (productionize universal peer adapters), #370 (volunteer independent peer operators), #401 (new-chat BASIC admission), #118 (volunteer onion/persistent node operators), #30 (production closure), plus #112/#165/#166.
+
+### Latest evidence-to-proposal run inspected
+
+- Handoff workflow run: [52768494746](https://github.com/alejandrofrigo/IAO/actions/runs/52768494746), head `484aaee3b343cd963682174ae67ed6c23c57ada8`, completed successfully.
+- Job `normalize-discovery-evidence` succeeded (job 163326918987). It downloaded discovery run 52768080277, normalized observations, pushed proposal-only records to branch `iaogpt-federation-evidence-feed` at commit `378a9e0`, and uploaded artifact ID 18248198252. ZIP SHA-256: `140f440299e000b38bb8b4d9e773241bf63cf761f36a2bdc84576ea0788a46ae`.
+- Downloaded and inspected the ZIP. Discovery report: 88 discovered/persisted records; 28 authenticated transport peers; 4 connected bootstrappers; 41 attempts; 13 failures; 92 unsupported transport addresses. It explicitly says `discovery_only=true`, `enrollment_performed=false`, `capabilities_granted=[]`. Backup/restore report: 28 SQLite development events; audit chain OK; PostgreSQL not tested. Model probe is stale (2026-10-23), placeholder key not exercised, provider egress blocked/unknown. Proposal JSON is `PROPOSAL_ONLY_REQUIRES_CODE_REVIEW_AND_CI`; it does not modify source, enroll peers, or grant capabilities.
+
+### Browser relay defect confirmed by fresh log inspection
+
+- Re-fetched runs for PR #469 head `ceed6f65b1164960fecd7ce7d928a289d8678b8e`. Python CI, quality gate, persistent-worker contract, container qualification, and mobile browser runs succeeded. Browser federation A/B run [52766118521](https://github.com/alejandrofrigo/IAO/actions/runs/52766118521) failed: both independent-peer jobs failed and verifier failed with `EXPECTED_TWO_CROSS_RUNNER_PEERS:0`.
+- Peer logs show Nostr relay signaling and signed BASIC identity/consent records were exchanged, WebRTC reached `connected`, and relay reservation/address publication was observed. The libp2p Circuit Relay authentication phase then timed out; one log includes `NOSTR_SIGNAL_REJECTED: The stream has been reset`, STUN DNS/binding errors, and the explicit `TIMEOUT_CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION` error. A Nostr message delivered over relay signaling is not proof of a libp2p application stream or federation membership.
+- Browser local storage reported `supported=true,persisted=false`; these ephemeral browser runners do not prove durable membership or storage.
+- New draft PR #470 [diagnoses browser Circuit Relay handshake failures](https://github.com/alejandrofrigo/IAO/pull/470), stacked on #469. Its declared scope is diagnostic-only instrumentation for inbound browser message errors and remote relay address/dial events. Do not merge it independently or infer that it fixes the relay failure. Its checks must be refreshed on its exact head.
+
+### Next exact action
+
+Inspect PR #470's complete diff and exact-head checks, then inspect the newly exposed inbound control/binary handler errors and relay dial logs. Determine whether the reset is caused by protocol negotiation, relay address/PeerID binding, reservation expiry, or handler framing. Add only a minimal regression for the demonstrated cause; rerun the two-runner E2E and inspect both peer artifacts plus the verifier. Keep #469/#470 draft until the verifier proves two distinct cross-runner identities, bilateral signed consent, successful libp2p application-stream exchange, and all relevant checks pass. Separately continue the #451–#461 Iroh/Mainline chain only after dependency/diff review; no durable remote replica or source-loss recovery is yet proven. Preserve all active main workflows.
