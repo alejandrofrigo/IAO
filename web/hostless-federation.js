@@ -39,7 +39,8 @@
     for (const chunk of chunks) {
       if (!stream.send(chunk)) await withTimeout(stream.onDrain(), timeoutMs, code);
     }
-    stream.close();
+    if (typeof stream.closeWrite !== "function") throw new Error("LIBP2P_STREAM_HALF_CLOSE_UNSUPPORTED");
+    await stream.closeWrite();
   };
 
   class HostlessFederation {
