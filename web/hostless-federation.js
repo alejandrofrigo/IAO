@@ -424,7 +424,12 @@
         const responses = [];
         const channel = { readyState: "open", bufferedAmount: 0, send: value => responses.push(value), close: () => {} };
         for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
+          const packet = JSON.parse(raw);
           await this.receive(peerId, channel, raw, "libp2p-circuit-relay-v2");
+          if (packet.type === "hello") {
+            const signedHello = await this.createSignedHello(peerId);
+            responses.push(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }));
+          }
         }
         await sendLibp2pStreamChunks(stream, responses.map(value => encoder.encode(value + "\n")), 15000, "LIBP2P_CONTROL_RESPONSE_TIMEOUT");
       }, { runOnLimitedConnection: true });
@@ -575,7 +580,21 @@
       const signedHello = await this.createSignedHello(peerId);
       const stream = await withTimeout(this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true }), 15000, "LIBP2P_HELLO_STREAM_TIMEOUT");
       await sendLibp2pStreamChunks(stream, [encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))], 10000, "LIBP2P_HELLO_SEND_TIMEOUT");
-      await withTimeout((async () => { for await (const _ of stream) {} })(), 10000, "LIBP2P_HELLO_RESPONSE_TIMEOUT");
+      const responseChunks = [];
+      let responseTotal = 0;
+      await withTimeout((async () => {
+        for await (const chunk of stream) {
+          responseTotal += chunk.length;
+          if (responseTotal > MAX_MESSAGE_BYTES) throw new Error("LIBP2P_HELLO_RESPONSE_TOO_LARGE");
+          responseChunks.push(chunk);
+        }
+      })(), 10000, "LIBP2P_HELLO_RESPONSE_TIMEOUT");
+      const responseBytes = new Uint8Array(responseTotal);
+      let responseOffset = 0;
+      for (const chunk of responseChunks) { responseBytes.set(chunk, responseOffset); responseOffset += chunk.length; }
+      const responsePackets = decoder.decode(responseBytes).split("\n").filter(Boolean);
+      if (responsePackets.length !== 1) throw new Error("LIBP2P_REMOTE_HELLO_MISSING");
+      for (const raw of responsePackets) await this.receive(peerId, null, raw, "libp2p-circuit-relay-v2");
       const authDeadline = Date.now() + 20000;
       while (!this.libp2pAuthenticatedPeers.has(peerId) && Date.now() < authDeadline) {
         await new Promise(resolve => setTimeout(resolve, 100));
