@@ -281,6 +281,8 @@ def test_browser_libp2p_runtime_listens_for_webrtc_over_circuit_relay_and_enable
     assert 'listen.push("/webrtc")' in entry
     assert 'dcutr: dcutr()' in entry
     assert '"/p2p-circuit/p2p/"' in probe
+    assert 'const relayPath = "/p2p/" + actualPeerId + "/p2p-circuit/p2p/" + node.peerId.toString();' in probe
+    assert ".filter(address => address.endsWith(relayPath));" in probe
     assert 'const suffix = "/p2p-circuit/p2p/" + body.libp2pPeerId' in hostless
     assert "body.multiaddr" in hostless
     assert "item.multiaddr === relayBase" in hostless
