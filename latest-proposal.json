@@ -1,25 +1,25 @@
 {
   "decision": "PROPOSAL_ONLY_REQUIRES_CODE_REVIEW_AND_CI",
-  "fingerprint": "5c7b11f4e770a169522bf1c057126c6adb655eb4214eb982b65529e4ad626100",
+  "fingerprint": "b58f3244da469a49eb2076bdd23328e15d6185a7f4b9fdf445e6298bf33e19e1",
   "metrics": {
-    "attempted": 38,
-    "authenticated": 31,
+    "attempted": 33,
+    "authenticated": 30,
     "connected": 4,
-    "discovered": 149,
-    "failures": 7,
-    "persisted": 149,
-    "unsupported": 109
+    "discovered": 139,
+    "failures": 3,
+    "persisted": 139,
+    "unsupported": 114
   },
   "proposals": [
     {
-      "evidence": "Observed 7 connection probe failures and 109 unsupported addresses.",
+      "evidence": "Observed 3 connection probe failures and 114 unsupported addresses.",
       "key": "transport-failure-classification",
       "priority": "P1",
       "recommended_change": "Classify failures by transport and network condition; retain bounded, privacy-safe diagnostic evidence.",
       "title": "Improve transport failure classification"
     },
     {
-      "evidence": "31 authenticated transport observations were recorded; transport authentication is not participant consent.",
+      "evidence": "30 authenticated transport observations were recorded; transport authentication is not participant consent.",
       "key": "consent-gated-federation",
       "priority": "P2",
       "recommended_change": "Exercise bidirectional Ed25519 identity binding and explicit signed consent before membership or capability grants.",
@@ -43,9 +43,9 @@
   },
   "schema": "iaogpt.evidence-driven-improvement-proposal.v1",
   "source": {
-    "commit_sha": "7baadd02f2758882e3d4faf324a2dc6f5b7b8f59",
+    "commit_sha": "484aaee3b343cd963682174ae67ed6c23c57ada8",
     "conclusion": "success",
-    "run_id": "52692824473",
+    "run_id": "52761829828",
     "workflow": "IAOGPT public P2P discovery evidence"
   }
 }
