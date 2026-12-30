@@ -394,7 +394,7 @@
       const api = window.IAOGPT_LIBP2P_BROWSER;
       if (!api?.createNode || typeof api.multiaddr !== "function") throw new Error("LIBP2P_BROWSER_RUNTIME_UNAVAILABLE");
       const node = await api.createNode();
-      await node.handle("/iaogpt/federation/1.0.0", async (stream, connection) => {
+      await node.handle("/iaogpt/federation/1.0.0", async ({ stream, connection }) => {
         const bytes = await withTimeout((async () => {
           const chunks = [];
           let total = 0;
@@ -433,7 +433,7 @@
         }
         await sendLibp2pStreamChunks(stream, responses.map(value => encoder.encode(value + "\n")), 15000, "LIBP2P_CONTROL_RESPONSE_TIMEOUT");
       }, { runOnLimitedConnection: true });
-      await node.handle("/iaogpt/federation-binary/1.0.0", async (stream, connection) => {
+      await node.handle("/iaogpt/federation-binary/1.0.0", async ({ stream, connection }) => {
         const remoteLibp2pPeerId = connection.remotePeer.toString();
         const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
         if (!peerId || !this.libp2pAuthenticatedPeers.has(peerId)) throw new Error("LIBP2P_BINARY_PEER_NOT_AUTHENTICATED");
