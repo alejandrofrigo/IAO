@@ -1,6 +1,6 @@
 "use strict";
 const CACHE_PREFIX = "iaogpt-chat-shell-";
-const CACHE = CACHE_PREFIX + "v17";
+const CACHE = CACHE_PREFIX + "v18";
 const SHELL = [
   "./iaogpt-gpt.html",
   "./iaogpt-gpt.js",
