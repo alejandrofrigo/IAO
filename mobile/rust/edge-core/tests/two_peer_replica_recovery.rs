@@ -1,6 +1,8 @@
 use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use ed25519_dalek::{Signer, SigningKey};
-use iaogpt_mobile_edge_core::{recover_content_from_signed_manifest, verify_replica_receipt, wrap_content_key, EdgeNode};
+use iaogpt_mobile_edge_core::{
+    recover_content_from_signed_manifest, verify_replica_receipt, wrap_content_key, EdgeNode,
+};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -205,7 +207,10 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
         0,
     )
     .expect("owner must recover plaintext from the replica's ciphertext");
-    assert_eq!(Sha256::digest(recovered_plaintext.as_slice()), Sha256::digest(&plaintext));
+    assert_eq!(
+        Sha256::digest(recovered_plaintext.as_slice()),
+        Sha256::digest(&plaintext)
+    );
     let mut pending = vec![replica_path.clone()];
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(dir).unwrap() {
