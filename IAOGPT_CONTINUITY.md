@@ -1806,3 +1806,29 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - Other completed PR checks at this exact head: onion qualification 53018941928, Pages build 53018942132, persistent worker 53018941934, autonomous self-review 53018942018, Termux qualification 53018941937, portable peer package 53018941912. Public P2P discovery evidence run 53018941932 was still in progress.
 - The public discovery workflow is an ephemeral GitHub Actions observation only. It is not a persistent runtime or proof of public federation membership.
 - No completed CI/quality/container conclusion is claimed for PR #486 yet. Keep it draft and do not merge.
+
+
+## Resume verification — 2026-12-31 — PR #486 exact-head refresh
+
+- Re-read the durable checkpoint from `ops/iaogpt-continuity`; current file blob before this append: `7cc185cf4bbe8a11b328daf49313527b69e47a3d`. Live `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; no mainline commit or deployment was made.
+- PR #486 remains draft/open/unmerged at `ef43564eae54ffc265d12da5d1be04e546348dcb`. It changes only `omega/federation_replication.py` and `tests/test_federation_replication.py`.
+- Exact-head checks now observed:
+  - Push quality `53018935909`: success.
+  - Push container `53018935892`: success (Docker build and API contract tests).
+  - Push Python CI `53018935886`: Python 3.12 and 3.13 still in progress.
+  - Push mobile `53018935887`: in progress.
+  - PR quality `53018941893`: success.
+  - PR container `53018942010`: success (Docker build and API contract tests).
+  - PR Python CI `53018942087`: Python 3.13 success; Python 3.12 in progress.
+  - PR mobile `53018941896`: success.
+  - PR public P2P discovery `53018941932`: success, but ephemeral discovery evidence only.
+  - PR execution node `53018941904`: in progress; peer distribution `53018941892`: pending/no jobs exposed yet.
+  - PR autonomous self-review `53018942018`, portable package `53018941912`, Termux `53018941937`, persistent-worker contract `53018941934`, onion validation `53018941928`, Pages build `53018942132`: completed successfully; deployment/publish steps were skipped where shown.
+- The PR #486 exact-head check set is not yet fully complete. Do not mark all checks green or merge.
+- Separate P2P qualification already present in open PR #476 is a successful three-host loopback test of Circuit Relay v2 → DCUtR direct upgrade and signed `federation.message` receipt (run `52981672092`, artifact `18337245574`). Its scope is loopback only; it does not prove public NAT reachability or a persistent global mesh.
+- PR #477's recovery test is likewise loopback/same-process evidence, not independent public-network durable replication. Preserve these scope distinctions.
+
+### Next exact action
+1. Poll the remaining exact-head #486 Python 3.12/3.13, mobile, execution-node and peer-distribution checks; inspect job logs/artifacts for any failure or false-positive scope. Keep #486 draft.
+2. Inspect and integrate the smallest runtime vertical slice connecting the already-existing sovereign peer admission/message protocol, native DCUtR transport, and opt-in replication worker. Add tests proving consent-gated message/replication path and restart/source-loss behavior; do not claim global production until real external reachability and persistent operation are evidenced.
+3. Preserve all main/scheduled workflows; no merge, deployment, paid service, Cloudflare dependency, or external resource enrollment without explicit authorization.
