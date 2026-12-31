@@ -78,6 +78,7 @@ class EdgeIdentityStore(context: Context) {
         // absoluteFile therefore rejects legitimate app storage. Inspect only the
         // identity file entry itself; its parent is the OS-provided app-private
         // noBackupFilesDir and is not user-selectable.
+        // Regression target: canonical path aliases must not block first identity creation.
         java.nio.file.Files.isSymbolicLink(toPath())
     } catch (_: Exception) { true }
 }
