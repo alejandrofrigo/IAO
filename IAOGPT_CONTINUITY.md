@@ -1919,3 +1919,9 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 2. Continue the actual first-contact path: inspect the Mainline/Iroh #453/#456 client/index pairing and design a decentralized way for a clean node to discover multiple replaceable address-index candidates without bundling a single operator or relying on a centrally controlled list.
 3. Validate public announcement and lookup from separate network environments when an existing authorized environment can do so; do not deploy or enroll a paid/external service without explicit authorization.
 4. Keep #487 draft/unmerged and preserve main/scheduled workflows.
+
+
+### Validation refresh — exact PR #487 head `24f26ee095e070314bc00627463923fa2d7e5136`
+- Push runs remain active/queued: CI [53021112285] pending; mobile [53021112239] in progress; container [53021112240] queued; quality [53021112256] in progress.
+- PR-event runs are now present: Pages [53021127707] queued; persistent worker [53021127768] in progress; container [53021127804] queued; autonomous self-review [53021127857] in progress; portable peer package [53021127760] in progress; quality [53021127833] queued; CI [53021127791] in progress; execution node [53021127684] in progress; persistent onion [53021127697] in progress; mobile [53021127762] in progress; public P2P discovery evidence [53021127744] in progress.
+- No exact-head validation is complete yet. No success is claimed. The public discovery run must be inspected for actual first-contact route counts and connection outcomes, not just workflow conclusion.
