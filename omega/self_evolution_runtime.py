@@ -11,7 +11,7 @@ from omega.repair_stager import CodeRepairStager
 from omega.peer_promotion import PeerPromotionCoordinator
 from omega.activation_supervisor import write_activation_request
 from omega.autonomous_authorization import AutonomousAuthorizationPolicy
-from tools.isolated_repair_executor import run_isolated_suite
+from tools.isolated_repair_executor import IsolatedExecutionError, run_isolated_suite
 
 def _read_json(path: Path) -> dict[str, Any]:
     try:
@@ -109,6 +109,32 @@ def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]
         } and isinstance(payload,dict):
             actions.append(EvolutionAction(kind,payload))
     return actions
+
+def _run_isolated_repair_with_rollback(
+    *, runner: Any, repair_stager: CodeRepairStager, repair_id: str, **runner_kwargs: Any
+) -> dict[str, Any]:
+    """Automatically revert a staged candidate when its isolated qualification fails.
+
+    Rollback is digest-guarded by CodeRepairStager. If another writer changed the
+    candidate or its backup is damaged, rollback raises and leaves that content
+    untouched rather than overwriting an unknown state.
+    """
+    try:
+        return runner(repair_id=repair_id, **runner_kwargs)
+    except IsolatedExecutionError as exc:
+        rollback = repair_stager.rollback(repair_id)
+        reason = str(exc).split(":", 1)[0]
+        if not reason or not reason.replace("_", "").isalnum():
+            reason = "ISOLATED_EXECUTION_FAILED"
+        return {
+            "status": "ISOLATED_TESTS_FAILED_ROLLED_BACK",
+            "repair_id": repair_id,
+            "failure_code": reason[:80],
+            "recovery": "STAGED_CANDIDATE_REVERTED",
+            "activation": "NEVER_ACTIVATED",
+            "rollback": rollback,
+        }
+
 
 def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvolutionEngine:
     authority=service.operator_identity_authority
@@ -219,10 +245,12 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
     def run_isolated_repair_tests(payload):
         decision=autoauth.authorize("run_isolated_repair_tests",payload)
         if not decision.allowed: raise PermissionError(decision.reason)
-        return run_isolated_suite(
+        return _run_isolated_repair_with_rollback(
+          runner=run_isolated_suite,
+          repair_stager=repair_stager,
+          repair_id=str(payload.get("repair_id","")),
           source_root=Path(__file__).resolve().parent.parent,
           repair_workspace=repair_workspace,
-          repair_id=str(payload.get("repair_id","")),
           state_dir=state_dir,
           image=os.environ.get("IAO_REPAIR_TEST_IMAGE","iao-repair-test:local"),
           timeout=int(os.environ.get("IAO_REPAIR_TEST_TIMEOUT","900")),
