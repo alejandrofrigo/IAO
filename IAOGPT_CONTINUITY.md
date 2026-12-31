@@ -1598,3 +1598,12 @@ Poll peer distribution run `53009851892` / Windows job `164136646782` to complet
 ### Next exact action
 
 Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` for head `3bf73e019f3e5da5705837c33f8c19189a68a9d0`; inspect logs if any fail. Then verify PR #482 exact-head PR-triggered workflows. Keep both PRs draft and preserve `main` and scheduled cycles. After this safety fix, continue with bounded retry cooldown/deduplication and restart/concurrency recovery tests, still without granting any new activation authority.
+
+
+### PR #482 fixture correction and refreshed validation — 2026-12-31
+
+- During source review of the new tests, caught an over-escaped newline in the two newly added fixture strings before treating the test run as valid. Corrected the fixture literals and verified the exact file contents on branch `fix/repair-infra-failure-classification-20261231`.
+- Correction commit: `ca19504673434ad36f3ef7e73a66da8ac53ed45b`; test file blob `d85780dcd887fe0d8849eddadbc2b0d6ef4475a2`.
+- PR #482 remains open/draft, stacked on PR #481; current branch head is `ca19504673434ad36f3ef7e73a66da8ac53ed45b`. No merge/deploy.
+- The earlier push runs for head `3bf73e019f3e5da5705837c33f8c19189a68a9d0` are stale and must not be used to qualify the corrected branch. Fresh push-triggered checks for the corrected exact head: mobile `53011005725` in progress; quality `53011005734` in progress; container qualification `53011006378` pending; full CI `53011005816` pending. No PR-event runs were returned at this poll.
+- Next: poll these four runs for the corrected head only, inspect failures, then verify PR-event checks. Do not mark #482 qualified from the prior SHA.
