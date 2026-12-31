@@ -1157,3 +1157,14 @@ Inspect the native runtime's libp2p dependency versions, transport/service wirin
 
 ### First next engineering action
 Build an isolated, loopback-only three-node py-libp2p integration test (one explicitly opted-in relay service plus two NAT-traversal clients) against the pinned 0.8.3 API. Verify both clients establish the relayed path, DCUtR runs automatically, the connection transitions to a direct transport when the local topology permits, and a signed IAOGPT application message still verifies end-to-end. Capture explicit direct-vs-relayed evidence and keep failure/fallback visible. Add a corresponding Rust test only after confirming the 0.56 event/API shape. Do not weaken identity, consent, stale-candidate, or relay resource controls; keep PR #475 draft and preserve mainline workflows.
+
+
+## Native DCUtR loopback integration — isolated execution started — 2026-12-31T14:28Z
+
+- Reconciled live repository before work: `main` remained `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; PR #475 remained draft/open/unmerged.
+- Created isolated branch `debug/native-dcutr-loopback-20261231` from `main`; no mainline files or active scheduled workflows were changed.
+- Added `tests/test_native_dcutr_integration.py`: creates three local py-libp2p hosts (one test-only HOP-enabled relay, two clients), explicitly reserves both clients, forces the initial peer route through Circuit Relay v2, requires the remote DCUtR handler to run, verifies direct transport, then sends a signed IAOGPT `federation.message` and checks the signed receipt. The test explicitly labels scope as loopback-only and not public-NAT or independent-operator evidence. Storage/compute capability is not granted.
+- Added isolated workflow `.github/workflows/native-dcutr-loopback.yml` to install pinned `.[dev,p2p]`, run the integration test, and upload JSON/JUnit evidence. This is a replaceable validation instrument, not IAOGPT infrastructure.
+- Commits: test `0c038b5c3b3030dce168cf3a67071b729ffca6ec`; workflow `f9a1521f2638cd6a060fa9059c603f2895bb9286`.
+- Exact-head push workflows launched on `f9a1521`: Native DCUtR loopback run `52981672092`; IAO CI `52981671989`; quality gate `52981672072`; container qualification `52981672025`; mobile browser `52981672029`. At checkpoint time, native integration dependency installation was in progress; no test outcome is yet claimed.
+- Next action: poll these exact-head runs, diagnose/fix only isolated test/workflow issues, and retain all failed or skipped evidence. Do not merge or change `main`. After results, create or retain a draft PR for review and update this continuity record with the verified run/artifact references.
