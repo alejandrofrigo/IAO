@@ -12,14 +12,14 @@ bootstrap = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bootstrap)
 
 
-def test_first_contact_enables_only_local_federation_consent():
+def test_first_contact_defaults_to_no_local_or_remote_consent():
     env = {}
     policy = bootstrap.configure_first_contact_environment(env)
 
-    assert env["IAO_LIBP2P_FEDERATION_CONSENT"] == "1"
-    assert env["IAO_LIBP2P_AUTO_ADMIT_BASIC"] == "1"
+    assert env["IAO_LIBP2P_FEDERATION_CONSENT"] == "0"
+    assert env["IAO_LIBP2P_AUTO_ADMIT_BASIC"] == "0"
     assert env["IAO_LIBP2P_CONSENT"] == "0"
-    assert policy["local_federation_consent"] is True
+    assert policy["local_federation_consent"] is False
     assert policy["remote_consent_assumed"] is False
     assert policy["remote_code_execution"] is False
     assert policy["central_coordinator"] is False
