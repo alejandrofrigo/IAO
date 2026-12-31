@@ -173,3 +173,36 @@ A second source/code cross-check on 2026-12-31 produced a more actionable findin
 - The IAOGPT app DHT is built through `_build_persistent_dht(..., DHTMode.SERVER, ...)` with protocol prefix `/iaogpt`, then registers validators for `iao`, `iaogpt-release` and `iaogpt-mirror`.
 - The public discovery DHT is a `DHTMode.CLIENT` on the `/ipfs` prefix.
 - `_build_persistent_dht` currently does not pass `strict_validation=True`; therefore strict namespace enforcement is not evidenced as enabled. Audit every writer/reader and validator before changing this.
+
+
+## 9. Follow-up research — effective GossipSub scoring in the pinned source
+
+### Exact source inspection
+- Inspected the upstream `libp2p/py-libp2p` tag `v0.8.3`, not the moving default branch. Exact source file/blob identifiers:
+  - `libp2p/pubsub/score.py`: `4b71210ac541a051d856ca4c4a406c85b4025393`.
+  - `libp2p/pubsub/gossipsub.py`: `f6dd00fef1e0eafb3c52c20a925c1488e49d61d6`.
+  - `libp2p/pubsub/extensions.py`: `02dc42b07146bb387fd951bc466d33885b08d9d4`.
+  - `libp2p/kad_dht/kad_dht.py`: `71d82ad941dbc569da7f58a3378b06ac9905a1f1`.
+  - `libp2p/kad_dht/routing_table.py`: `6c8a0fc40c30a26b0dec601c82dccd8b0149c464`.
+- `GossipSub.__init__` constructs `PeerScorer(score_params or ScoreParams())`. IAOGPT's `omega/federation_gossipsub.py` does not pass `score_params` and explicitly negotiates only `PROTOCOL_ID_V11`.
+- In the pinned `ScoreParams`, P1-P4 topic weights default to zero; P5 behaviour-penalty weight, P6 application-score weight and P7 IP-colocation weight also default to zero. All four gates (`publish_threshold`, `gossip_threshold`, `graylist_threshold`, `accept_px_threshold`) default to negative infinity. The score calculation therefore returns zero for ordinary peers under the default configuration and the gates do not exclude peers by reputation. In particular, enabling `do_px=True` does not imply score-gated peer exchange when `accept_px_threshold=-inf`.
+- This is a source-level finding about reputation scoring only. It does not remove IAOGPT's independent strict message signing, topic validators, bounded RPC/message sizes, replay journal, candidate TTL checks, or application-level identity/admission checks. Do not describe the entire bus as unprotected.
+- The pinned source includes GossipSub v1.3/v1.4 protocol identifiers and extension-state machinery. That code is not activated by IAOGPT because its wrapper advertises only v1.1. Keep the production protocol unchanged until mixed-version and Python↔Rust interoperability tests pass.
+- The pinned DHT source confirms `strict_validation=False` by default. Its routing-table source contains subnet diversity handling; the effective per-bucket default must be read from the pinned `common.py` constant and verified in IAOGPT's actual DHT construction before making a security claim.
+
+### Decision and implementation sequence
+1. Add source-contract tests asserting the effective score weights and thresholds used by the IAOGPT wrapper, so a future library change cannot silently alter the security posture.
+2. Add deterministic unit/integration tests showing that invalid-message, behaviour-flood, equivocation and IP-colocation events change a peer score only when explicitly configured; test each score gate independently, including peer exchange.
+3. Design conservative, topic-specific ScoreParams from IAOGPT threat models and observed honest-network behavior. Include shared-IP/NAT false-positive tests, score decay, reconnect/replay behavior and recovery from temporary network faults. Do not invent production weights or thresholds from generic examples.
+4. Expose score components and gate decisions in bounded local diagnostics/evidence without leaking private addresses or making peer score equivalent to identity, consent or membership.
+5. Keep the current v1.1 wire protocol until a separate opt-in matrix verifies v1.3/v1.4 extension semantics and Python↔Rust mixed-version fallback. The source includes extension handling, but IAOGPT does not currently negotiate it.
+
+**Operational conclusion:** the immediate hardening opportunity is not a protocol-version upgrade. It is to make IAOGPT's existing v1.1 reputation controls real, observable and adversarially tested, while preserving signed application admission as a separate trust boundary.
+
+### Primary source references
+- Exact py-libp2p v0.8.3 GossipSub source: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/gossipsub.py
+- Exact py-libp2p v0.8.3 score source: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/score.py
+- Exact py-libp2p v0.8.3 extension source: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/extensions.py
+- Exact py-libp2p v0.8.3 DHT source: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/kad_dht/kad_dht.py
+- Exact py-libp2p v0.8.3 routing table source: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/kad_dht/routing_table.py
+- Release notes: https://py-libp2p.readthedocs.io/en/stable/release_notes.html
