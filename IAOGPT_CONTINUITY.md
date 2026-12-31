@@ -1581,3 +1581,20 @@ Poll exact-head checks for PR #481 commit `4cae1ec54aeac13f7d08ed25672609a2543f3
 ### Next exact action
 
 Poll peer distribution run `53009851892` / Windows job `164136646782` to completion. If successful, inspect its artifact metadata and record the completed exact-head validation. Then continue repair-loop hardening on a separate draft branch: distinguish candidate-test failures from infrastructure failures, add cooldown/deduplication, and test crash/restart and concurrent/tampered rollback paths. Preserve `main`, all scheduled cycles, and existing activation gates; do not merge or deploy.
+
+
+## Repair qualification failure classification — stacked draft PR #482 — 2026-12-31
+
+- Reconciled latest repository commit listing: `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; no merge or deployment.
+- PR #481 exact head `4cae1ec54aeac13f7d08ed25672609a2543f37d8` is now fully validated. All 12 PR-triggered workflows completed success: CI `53009851914` (Python 3.12/3.13), container qualification `53009851898`, execution node `53009851886`, peer distribution `53009851892`, quality `53009851851`, portable peer package `53009851912`, onion validation `53009851861`, persistent worker `53009852018`, self-review `53009851889`, mobile `53009851885`, Pages build `53009851913`, and Termux qualification `53009851852`.
+- Windows native peer build job `164136646782` in run `53009851892` completed success. Artifact `18347743798`, `iaogpt-edge-node-windows-x86_64`, 3,935,039 bytes, SHA-256 `f58b36dcccba793d3c42e7f40e9af2d1b78cab9b3e0f5f5b43353a8aac51e1a0`, expires 2027-01-30. Termux and generic publish jobs were skipped; no release/public deployment is claimed.
+- PR #481 remains draft/open/unmerged: https://github.com/alejandrofrigo/IAO/pull/481.
+- New follow-up PR #482: https://github.com/alejandrofrigo/IAO/pull/482, branch `fix/repair-infra-failure-classification-20261231`, head `3bf73e019f3e5da5705837c33f8c19189a68a9d0`, draft/open/unmerged. It is deliberately stacked on PR #481 (base branch `fix/autonomous-repair-failure-rollback-20261231`) so it contains only the incremental two-file change and does not duplicate the parent PR's diff.
+- Code change in `omega/self_evolution_runtime.py`: only an actual `ISOLATED_TESTS_FAILED` result triggers digest-guarded rollback. `CONTAINER_EXECUTION_UNAVAILABLE` now retains the candidate in quarantine for retry; unknown executor errors retain it for review. All outcomes explicitly say `NEVER_ACTIVATED`.
+- Tests appended in `tests/test_self_evolution_runtime.py`: infrastructure unavailability retains staged bytes and passes static validation; unknown executor failure retains candidate for review. Existing candidate-failure rollback and tamper-protection tests remain.
+- Push-triggered validation for PR #482 head `3bf73e019f3e5da5705837c33f8c19189a68a9d0` has started: CI `53010803393` pending; mobile `53010803209`, container qualification `53010803195`, and quality `53010803169` in progress at checkpoint. PR-event runs were not yet returned. Combined commit status endpoint returned no statuses; use the Actions runs as validation source.
+- No production identity, permissions, federation membership, protocols, deployments, scheduled workflows, or live state were changed. No merge/deploy performed.
+
+### Next exact action
+
+Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` for head `3bf73e019f3e5da5705837c33f8c19189a68a9d0`; inspect logs if any fail. Then verify PR #482 exact-head PR-triggered workflows. Keep both PRs draft and preserve `main` and scheduled cycles. After this safety fix, continue with bounded retry cooldown/deduplication and restart/concurrency recovery tests, still without granting any new activation authority.
