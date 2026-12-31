@@ -1089,3 +1089,16 @@ Poll exact-head CI, container/API, quality, mobile and browser federation runs f
 
 ### First next action
 Poll exact-head workflows for `94c60f1878aab1d19e96b3053a2884c56b228687`; confirm Python 3.12/3.13 and container/API contracts pass. Then preserve the passing direct-WebRTC cross-runner test as a baseline and build the next separate test for browser-profile restart persistence and retrieval from the surviving peer. Investigate the intermittent mobile consent persistence assertion with transaction-level evidence; do not weaken consent gates. Keep all drafts unmerged and preserve mainline workflows.
+
+
+### Validation scheduling refresh — 2026-12-31T14:08:15.958Z
+- PR #475 head `94c60f1878aab1d19e96b3053a2884c56b228687` now has fresh exact-head workflows queued/running:
+  - Python CI [52978753580](https://github.com/alejandrofrigo/IAO/actions/runs/52978753580) — in progress.
+  - Browser federation [52978753612](https://github.com/alejandrofrigo/IAO/actions/runs/52978753612) — in progress.
+  - Quality gate [52978753595](https://github.com/alejandrofrigo/IAO/actions/runs/52978753595) — in progress.
+  - Container qualification [52978753714](https://github.com/alejandrofrigo/IAO/actions/runs/52978753714) — queued.
+  - Mobile browser [52978753603](https://github.com/alejandrofrigo/IAO/actions/runs/52978753603) — in progress.
+  - Persistent worker contract [52978753684](https://github.com/alejandrofrigo/IAO/actions/runs/52978753684) — in progress.
+- The preceding exact-head browser workflow [52978346317](https://github.com/alejandrofrigo/IAO/actions/runs/52978346317) completed with overall success: direct-WebRTC A/B peers and verifier passed; optional relay probe failure was tolerated and remained visible as a separate failed diagnostic job. This is the second successful cross-runner direct-WebRTC result, not a persistent-production accreditation.
+- Older superseded CI/container runs were cancelled by newer PR-head validation; do not combine their status with the new head.
+- First next action remains polling the exact-head run set above, then implementing a separate browser-profile restart/persistent-record retrieval test without weakening consent or transport freshness safeguards.
