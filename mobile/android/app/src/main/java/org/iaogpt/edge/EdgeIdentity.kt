@@ -72,7 +72,7 @@ class EdgeIdentityStore(context: Context) {
         return generator.generateKey()
     }
 
-    private fun File.isSymbolicLinkCompat(): Boolean = try { exists() && canonicalFile != absoluteFile } catch (_: Exception) { true }
+    private fun File.isSymbolicLinkCompat(): Boolean = try {\n        // Android may expose app-private directories through a canonicalized alias\n        // (for example /data/user/0 vs /data/data). Comparing canonicalFile with\n        // absoluteFile therefore rejects legitimate app storage. Inspect only the\n        // identity file entry itself; its parent is the OS-provided app-private\n        // noBackupFilesDir and is not user-selectable.\n        java.nio.file.Files.isSymbolicLink(toPath())\n    } catch (_: Exception) { true }
 }
 
 object EdgeResourceOffer {
