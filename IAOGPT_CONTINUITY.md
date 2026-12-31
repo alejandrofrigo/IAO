@@ -904,3 +904,32 @@ Inspect the exact libp2p v3.6.2 incoming control-stream lifecycle on PR #471, ad
 
 ### Next exact action
 Refresh PR #475 exact-head runs. If any fail, inspect failed job logs and fix only the observed cause. Then rerun the existing independent browser peer test on the corrected head. The decisive diagnostic is whether `LIBP2P_CONTROL_HANDLER_INVOKED` appears and what context keys are passed; distinguish handler context/API mismatch from stream negotiation/relay reset. Keep all PRs draft and main unchanged. Do not claim federation, durable replication or production until signed bilateral application exchange and recovery are demonstrated.
+
+
+## Continuity reaffirmation and live reconciliation — 2026-12-31
+
+### Permanent architecture invariant reaffirmed by the user
+- IAOGPT Genesis Mesh is to be exclusively 100% digital and 100% decentralized from its beginning and origin, permanently.
+- No centralized platform, vendor, host, server, relay, coordinator, directory, cloud, CI runner, or provider may become an indispensable IAOGPT component or authority. External tools and discovery/signaling paths must remain replaceable and non-authoritative.
+- Keep Genesis Solo as the peer-independent local origin. Continue federation work from that base: peer discovery, authenticated transport, canonical identity binding, explicit bilateral consent, signed application exchange, durable replication, and recovery.
+- Do not turn independent-operator accreditation into a general development prerequisite; it is an evidence stage only when a claim of communication between independent operators is being made.
+- Preserve consent boundaries: launching a node must not infer local or remote consent, and replication/storage capabilities require their own explicit permissions.
+- Preserve all active mainline cycles; do not merge drafts or represent CI, discovery, relay reservations, packages, or ephemeral runners as a live global federation.
+
+### Live repository reconciliation
+- Repository: https://github.com/alejandrofrigo/IAO
+- Live `main` HEAD remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`, commit https://github.com/alejandrofrigo/IAO/commit/e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36. The branch commit metadata reports a valid GitHub signature. No mainline write was made during this reconciliation.
+- The previous checkpoint sections are preserved as history. The checkpoint file was fetched from `ops/iaogpt-continuity` before this update (blob SHA `ae38ea6e87296e0eb9d05a99f24442ecb9597208`).
+- PR #474 remains open/draft at head `9cbb444f255fbb90752a91c6b5f020b46b5621ec`, adding explicit local consent to the Genesis first-contact launcher. Its previously inspected exact-head CI, quality, mobile browser and container runs passed; this validates the launcher and consent behavior, not a live persistent federation. Do not merge while it remains draft.
+- PR #475 remains open/draft at head `b2fd7e507fa3b617316ca51a38a738f940aebad3`, a diagnostic branch based on the browser libp2p stream investigation. Exact-head runs:
+  - Browser federation A/B E2E [52924853932](https://github.com/alejandrofrigo/IAO/actions/runs/52924853932): failure.
+  - Mobile browser integration [52924853989](https://github.com/alejandrofrigo/IAO/actions/runs/52924853989): failure.
+  - Python CI [52924853893](https://github.com/alejandrofrigo/IAO/actions/runs/52924853893): failure.
+  - Container qualification [52924853807](https://github.com/alejandrofrigo/IAO/actions/runs/52924853807): failure.
+  - Quality gate [52924853912](https://github.com/alejandrofrigo/IAO/actions/runs/52924853912): success.
+  - Persistent worker contract [52924853878](https://github.com/alejandrofrigo/IAO/actions/runs/52924853878): success.
+- Scheduled main workflows checked during reconciliation include public chat availability [52949686525](https://github.com/alejandrofrigo/IAO/actions/runs/52949686525) and public P2P discovery evidence [52938791235](https://github.com/alejandrofrigo/IAO/actions/runs/52938791235), both completed successfully. These results do not prove authenticated application exchange, federation admission, durable remote replication, or recovery.
+- Existing diagnostic conclusion remains: browser peers can reach discovery/transport stages, but the libp2p application control stream reset prevents verified cross-runner application exchange. No durable independent remote replica or source-loss recovery is accredited.
+
+### First unfinished action
+Inspect the failed jobs and logs for PR #475 at its exact head, starting with browser federation A/B and the two peer-side diagnostics. Determine the concrete reason the control stream does not reach/complete the registered handler, and separately identify the causes of CI/container/mobile failures. Apply only evidence-backed fixes on the isolated browser transport branch, rerun exact-head validation and the existing cross-runner peer test. Keep all drafts unmerged and preserve main workflows. Once authenticated signed application exchange passes, continue to independently verify persistence across restart, replication receipts, and recovery after source loss. Do not promote discovery or transport authentication into federation membership.
