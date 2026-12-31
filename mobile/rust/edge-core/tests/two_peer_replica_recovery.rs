@@ -1,6 +1,8 @@
 use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use ed25519_dalek::{Signer, SigningKey};
-use iaogpt_mobile_edge_core::{verify_replica_receipt, EdgeNode};
+use iaogpt_mobile_edge_core::{
+    recover_content_from_signed_manifest, verify_replica_receipt, wrap_content_key, EdgeNode,
+};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -20,7 +22,12 @@ fn unique_state_root() -> PathBuf {
     ))
 }
 
-fn signed_manifest(publisher: &SigningKey, ciphertext: &[u8]) -> serde_json::Value {
+fn signed_manifest(
+    publisher: &SigningKey,
+    ciphertext: &[u8],
+    recovery_envelope: serde_json::Value,
+    nonce: &[u8; 12],
+) -> serde_json::Value {
     use base64::{engine::general_purpose::STANDARD, Engine};
 
     let public = publisher.verifying_key().to_bytes();
@@ -34,6 +41,9 @@ fn signed_manifest(publisher: &SigningKey, ciphertext: &[u8]) -> serde_json::Val
         "version": 1,
         "algorithm": "AES-256-GCM",
         "signing_public_key": public_hex,
+        "content_recovery": "owner_authorized_aes256gcm_v1",
+        "recovery_envelope": recovery_envelope,
+        "content_nonce": nonce.iter().map(|b| format!("{b:02x}")).collect::<String>(),
         "remote_code_execution": false,
         "private_data_access": false,
         "shards": [{"sha256": hash, "bytes": ciphertext.len()}]
@@ -81,6 +91,7 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
     let source_seed = [31u8; 32];
     let replica_seed = [32u8; 32];
     let recovery_seed = [33u8; 32];
+    let owner_recovery_key = [43u8; 32];
     let publisher = SigningKey::from_bytes(&[34u8; 32]);
     let publisher_public_hex = publisher
         .verifying_key()
@@ -100,7 +111,13 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
     let ciphertext = cipher
         .encrypt(Nonce::from_slice(&nonce_bytes), plaintext.as_ref())
         .unwrap();
-    let manifest = signed_manifest(&publisher, &ciphertext);
+    let envelope = wrap_content_key(&owner_recovery_key, &encryption_key, &ciphertext).unwrap();
+    let manifest = signed_manifest(
+        &publisher,
+        &ciphertext,
+        serde_json::to_value(envelope).unwrap(),
+        &nonce_bytes,
+    );
     let manifest_json = serde_json::to_string(&manifest).unwrap();
     let shard_hash = format!("{:x}", Sha256::digest(&ciphertext));
 
@@ -178,6 +195,43 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
         )
         .expect("a third peer must recover the exact shard after source loss");
     assert_eq!(recovered, ciphertext);
+    let owner_key_hex = owner_recovery_key
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let recovered_plaintext = recover_content_from_signed_manifest(
+        &serde_json::to_string(&manifest).unwrap(),
+        &recovered,
+        &owner_key_hex,
+        &publisher_public_hex,
+        0,
+    )
+    .expect("owner must recover plaintext from the replica's ciphertext");
+    assert_eq!(
+        Sha256::digest(recovered_plaintext.as_slice()),
+        Sha256::digest(&plaintext)
+    );
+    let mut pending = vec![replica_path.clone()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                pending.push(entry.path());
+            } else if entry.file_type().unwrap().is_file() {
+                let bytes = fs::read(entry.path()).unwrap();
+                assert!(
+                    !bytes
+                        .windows(owner_recovery_key.len())
+                        .any(|window| window == owner_recovery_key.as_slice()),
+                    "owner recovery key bytes must never be persisted by the replica"
+                );
+                assert!(
+                    !String::from_utf8_lossy(&bytes).contains(&owner_key_hex),
+                    "owner recovery key hex must never be persisted by the replica"
+                );
+            }
+        }
+    }
 
     recovery.stop_node().unwrap();
     restarted_replica.stop_node().unwrap();
