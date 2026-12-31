@@ -1672,3 +1672,27 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Poll the four PR #483 push runs above; confirm whether the mobile test now follows the intended association state transition. If it fails, inspect logs and correct only the proven issue.
 2. Verify exact-head PR-event workflows once GitHub reports them. Keep PRs #481, #482, and #483 draft/unmerged; keep `main` intact.
 3. Resume Genesis Solo/P2P work from the existing continuity trail after this validation: optional/distributed discovery, explicit peer consent and signed first contact, durable encrypted replication and source-loss recovery. Do not claim public federation membership or remote durability without corresponding signed receipts and recovery tests.
+
+
+## Resumption update — 2026-12-31T18:22Z — PR #483 mobile gate failure
+
+### Live state
+- Re-read this checkpoint from `ops/iaogpt-continuity`; source blob SHA `474d8ac0ca29bbd4d38ff4ff636548b2df8bd7ff`.
+- Latest repository commit query confirms `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; no mainline change or merge.
+- PR #481 and #482 remain draft/open/unmerged. PR #483 remains draft/open/unmerged at head `9488d01187a73ec1ed266e8752983cd1091b198c`, stacked on #482.
+
+### PR #483 exact-head validation
+- Push CI run [53011966463](https://github.com/alejandrofrigo/IAO/actions/runs/53011966463): success.
+- Push container qualification [53011965927](https://github.com/alejandrofrigo/IAO/actions/runs/53011965927): success.
+- Push quality gate [53011965965](https://github.com/alejandrofrigo/IAO/actions/runs/53011965965): success.
+- Push mobile browser [53011965964](https://github.com/alejandrofrigo/IAO/actions/runs/53011965964): failure.
+- PR-event CI [53011984949](https://github.com/alejandrofrigo/IAO/actions/runs/53011984949): success; container [53011984965](https://github.com/alejandrofrigo/IAO/actions/runs/53011984965): success; quality [53011984935](https://github.com/alejandrofrigo/IAO/actions/runs/53011984935): success; persistent-worker contract [53011984962](https://github.com/alejandrofrigo/IAO/actions/runs/53011984962): success; PR-event mobile [53011984982](https://github.com/alejandrofrigo/IAO/actions/runs/53011984982): failure.
+- Both mobile logs fail at `tests/browser/test_operator_identity_mobile.py:215`: after successful root bootstrap and operator login, the “Asociar sesión autenticada” button is still disabled. Result: 1 failed, 4 passed.
+- This disproves the previous PR #483 test-only assumption that session association should already be enabled immediately after login. Do not weaken the UI authorization gate. The observed mismatch is between the post-login session status returned by the API and the UI's required `UNBOUND_READ_ONLY` authority, or a missing prerequisite in the test/API session setup; exact API handler still needs tracing.
+- Inspected `web/operator-identity.js`: `refreshSessionGates()` calls `GET /v1/operator/session/status`; it enables association only when the returned authority is exactly `UNBOUND_READ_ONLY`. It enables device binding only for `IDENTITY_BOUND_READ_ONLY`. The UI's `associateSession()` uses signed `POST /v1/operator/session/challenge` then `POST /v1/operator/session/bind`. The operator identity backend in `omega/operator_identity.py` persists one-time challenges and binds the exact bearer-session digest to the root identity. Login returns `OPERATOR_AUTHENTICATED_READ_ONLY` with no scopes. This is consistent with keeping login read-only.
+- Source inspection has not yet identified the route handler that maps backend association state into `/session/status`; code search returned no route hits. No production changes made.
+
+### Next exact action
+1. Trace API route registration and the `GET /v1/operator/session/status` handler for exact head `9488d011...`; inspect its response before/after authenticated login and compare with UI gate contract. Identify whether handler mapping or test setup is defective.
+2. Fix only the proven mismatch on an isolated draft branch. Preserve login as read-only and require explicit root-signed session association before device binding. Rerun both push and PR-event mobile workflows plus CI/container/quality.
+3. Keep #481/#482/#483 draft/unmerged, `main` unchanged, and all scheduled cycles untouched. After mobile validation, resume Genesis Solo and P2P work: optional distributed discovery, signed first contact and consent, encrypted durable replication, and source-loss recovery. No federation or runtime production claims without corresponding evidence.
