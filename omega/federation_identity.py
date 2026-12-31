@@ -8,8 +8,16 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 KEY_PATH = Path(".state/federation-node-ed25519.key")
 
 
+def _reject_symlink_ancestors(path: Path) -> None:
+    absolute = path.absolute()
+    for component in (absolute, *absolute.parents):
+        if component.is_symlink():
+            raise RuntimeError("IDENTITY_PATH_ANCESTOR_MUST_NOT_BE_SYMLINK")
+
+
 def load_or_create_key(path: Path = KEY_PATH) -> Ed25519PrivateKey:
     path = Path(path)
+    _reject_symlink_ancestors(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     if path.is_symlink():
