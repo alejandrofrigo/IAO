@@ -1862,3 +1862,26 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Poll the Windows native persistent-peer build in run [53018941892](https://github.com/alejandrofrigo/IAO/actions/runs/53018941892); inspect logs/artifacts if it fails and reconcile every exact-head PR #486 check.
 2. Inspect the execution-node and peer-distribution artifacts for actual runtime stage metrics. Preserve the distinction between test-runner execution, discovered/reachable peers, signed bilateral admission, signed application messages, durable remote receipts and successful source-loss recovery.
 3. Continue from any concrete runtime defect exposed by those artifacts. Keep all proposals draft/unmerged, preserve `main` and scheduled cycles, and do not deploy or claim global federation without real persistent P2P evidence.
+
+
+## Resume update — 2026-12-31T18:55Z — PR #486 complete; public first-contact path still absent
+
+### Exact-head validation reconciliation
+- Live main remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; no merge or deployment occurred.
+- PR #486 remains draft/open/unmerged at `ef43564eae54ffc265d12da5d1be04e546348dcb`.
+- GitHub exact-head check-runs API reports 27 checks, all completed. All test/build/quality checks are successful. `publish`, `publish-termux`, persistent deployment, OCI publication and Pages deploy jobs are skipped by design; no release/deployment is claimed.
+- Peer distribution run [53018941892](https://github.com/alejandrofrigo/IAO/actions/runs/53018941892): test and native Windows peer build both success; publish jobs skipped. Windows artifact [18351543404](https://api.github.com/repos/alejandrofrigo/IAO/actions/artifacts/18351543404), SHA-256 `f148bb60c41998783b41faf4a16685ad91e4fac0ae40688435decbd8dce24005`, valid PE executable header.
+- Execution-node run [53018941904](https://github.com/alejandrofrigo/IAO/actions/runs/53018941904), artifact [18352990692](https://api.github.com/repos/alejandrofrigo/IAO/actions/artifacts/18352990692): 23/23 local runtime checks passed, crash recovery and local SQLite restore/audit-chain verification passed. Artifact MANIFEST SHA-256 entries all matched. The report explicitly identifies an ephemeral GitHub runner, no inbound public endpoint, no Tor service and no external peer enrollment. Runtime log reports zero discovered candidates, zero dial attempts and zero admissions.
+- Public discovery run [53018941932](https://github.com/alejandrofrigo/IAO/actions/runs/53018941932), artifact [18352226244](https://api.github.com/repos/alejandrofrigo/IAO/actions/artifacts/18352226244): `BOOTSTRAP_UNAVAILABLE`, `NO_PEER_PATH`, zero bootstrappers, zero DHT routing peers, zero authenticated connections, zero federation admissions, zero capabilities, AutoNAT UNKNOWN. This is a genuine negative observation, not a successful federation cycle.
+- Sovereign-cycle artifact [18352730179](https://api.github.com/repos/alejandrofrigo/IAO/actions/artifacts/18352730179): network execution skipped because persistent peer runtime is not attested; admitted=0, attempted=0, durable replication=false, source-loss recovery=false; proposal quarantined. No global-mesh claim.
+
+### Root cause established from source
+- `scripts/p2p_public_discovery_smoke.py` calls `discover_sync(timeout=..., enable_nat_traversal=True)` without a bootstrap argument.
+- `omega/libp2p_discovery.py` deliberately has an empty `DEFAULT_BOOTSTRAP`; it only proceeds to KadDHT after connecting either a previously persisted peer or a caller-supplied first-contact address. With neither, it reports `NO_PEER_PATH` and `BOOTSTRAP_UNAVAILABLE`.
+- This preserves zero bundled bootstrap dependencies but leaves the clean-node public discovery workflow with no first-contact mechanism. It is the next functional defect to address: add/qualify a decentralized, replaceable first-contact path (prefer native Mainline DHT integration already under draft PRs #453–#461), then bind transport IDs to canonical Ed25519 identity and preserve bilateral consent. Do not hard-code one indispensable directory or operator.
+- PR #453's Iroh/Mainline sidecar has local three-node testnet evidence but no publicly reachable address-index service; PR #456's service binary runs locally on UDP but no public announcement/reachability is proven. PR #459 adds transport identity binding in its separate stacked branch; #461 is a multiplatform build proposal. All remain draft proposals and are not integrated into main.
+
+### Next exact action
+1. Inspect the full #453–#461 dependency graph and exact-head checks; identify the smallest self-contained Mainline first-contact implementation that can use the open DHT without requiring a permanently trusted address-index operator.
+2. Test discovery from a clean state with no preconfigured peer, verify returned signed transport records, then test binding to the canonical IAOGPT identity. Keep discovery separate from consent/admission and do not grant capabilities on connectivity.
+3. Keep all work draft/unmerged, preserve scheduled workflows, and do not deploy or publish. Report a percentage only when a new functional capability is actually verified.
