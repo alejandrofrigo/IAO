@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - main
+      - feat/iroh-self-hosted-mainline-index-20261231
     paths:
       - "native/iroh-mainline/**"
       - ".github/workflows/iroh-mainline-native.yml"
