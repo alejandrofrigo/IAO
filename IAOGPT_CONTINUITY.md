@@ -1431,3 +1431,27 @@ Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, ins
 2. Audit score-hook call paths and exact subnet-cap behavior in deterministic tests; then propose test-only GossipSub ScoreParams cases for malicious behavior, shared-NAT fairness and transient network faults.
 3. Inspect IAOGPT's actual browser transport path against the upstream WebRTC-Direct v1/v2 matrix; preserve current transport defaults until its own cross-runtime test passes.
 4. Keep PR #479 draft and main untouched. No runtime changes, merges or schedule changes made.
+
+
+## GossipSub scoring call-path audit and characterization tests — 2026-12-31T17:20Z
+
+### Live reconciliation
+- `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; branch API confirms this exact HEAD.
+- PR #479 remains draft/open/unmerged. Its prior nine workflows attached to exact head `46bb3099d60e015ed47db224f3bbb24e84752a77` all completed success: quality `52995489851`, IAO CI `52995490038`, execution node `52995489904`, persistent onion `52995489792`, portable peer `52995489976`, mobile browser `52995489832`, self-review `52995489951`, Pages `52995490056`, container `52995489972`.
+- Updated PR #479 research document with section 11 on exact score-event call paths. Commit `e1af524799efe5a26ab56f2bdff5e49c4c964447`; new blob `a804eb059259f5957ca1ae4f9424308d25c545f0`; 266 lines. Fresh exact-head PR workflows started; at this checkpoint Pages, portable peer, onion and self-review succeeded; container, quality, execution node and IAO CI remained in progress; mobile browser succeeded. Runs: `53006688282`, `53006688350`, `53006688250`, `53006688360`, `53006688308`, `53006688402`, `53006688280`, `53006688309`, `53006688306` respectively.
+
+### Exact py-libp2p v0.8.3 findings
+- `Pubsub` invokes P2 first-delivery accounting after signature/topic validation and P4 invalid-message accounting when a topic validator raises `ValidationError`.
+- P3 `on_mesh_delivery` exists in `score.py` but has no call site in the pinned `gossipsub.py` or `pubsub.py` inspected.
+- P5 penalties have call sites for IWANT/IHAVE spam, GRAFT flooding, message-rate abuse and equivocation; extension-control penalties exist but are not an IAOGPT-negotiated path while the wrapper advertises only v1.1.
+- P6 has no IAOGPT callback. P7 IP tracking exists, but its weight is zero. The independent `min_mesh_diversity_ips=3` mesh-selection control remains separate from P7 scoring.
+- New important source-level gap: `PeerScorer.allow_publish` and `allow_gossip` special-case a single topic and apply only `behavior_penalty`; they omit specialized P5 counters, P6 and P7. Full `score()`, graylist and PX use aggregate scoring. This is material if nonzero production parameters are ever configured. Current IAOGPT weights are all zero, so no runtime default changed.
+
+### Isolated test PR
+- Created draft PR #480: https://github.com/alejandrofrigo/IAO/pull/480
+- Branch `test/gossipsub-score-contract-20261231`, exact head `06a64b682a6611e6f5956a1b3acc19de8634ef43`, based directly on main.
+- Adds `tests/test_federation_gossipsub_scoring.py` (157 lines): constructs the real IAOGPT GossipSub wrapper with a fake Pubsub boundary, asserts v1.1 and effective default score parameters, tests synthetic invalid-message/global behavior gates, and characterizes the specialized-P5/P7 single-topic gate gap. Synthetic values are test-only; no production defaults or runtime code changed.
+- PR #480 exact-head workflow runs have started and were queued at first poll: persistent worker contract `53006872655`, IAO CI `53006872710`, persistent onion `53006872614`, quality `53006872670`, self-review `53006872615`. No test pass is claimed.
+
+### Next exact action
+Poll all exact-head PR #480 runs and inspect any failed jobs/logs. Poll the fresh PR #479 documentation checks. Fix only verified test/implementation defects; keep both PRs draft, preserve main and all scheduled workflows. Do not configure production ScoreParams until adversarial/shared-NAT and honest-network measurements justify values.
