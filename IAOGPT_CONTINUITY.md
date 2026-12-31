@@ -1885,3 +1885,37 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Inspect the full #453–#461 dependency graph and exact-head checks; identify the smallest self-contained Mainline first-contact implementation that can use the open DHT without requiring a permanently trusted address-index operator.
 2. Test discovery from a clean state with no preconfigured peer, verify returned signed transport records, then test binding to the canonical IAOGPT identity. Keep discovery separate from consent/admission and do not grant capabilities on connectivity.
 3. Keep all work draft/unmerged, preserve scheduled workflows, and do not deploy or publish. Report a percentage only when a new functional capability is actually verified.
+
+
+## Resumption update — 2026-12-31T19:00Z — first-contact smoke input made executable
+
+### Live reconciliation
+- Live `main` HEAD verified as `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36` from the latest commit listing.
+- The checkpoint file was fetched from `ops/iaogpt-continuity` before this append. Existing historical notes are retained.
+- No merge, deployment, publishing, paid service, or change to scheduled main workflows was performed.
+
+### New draft PR #487
+- PR: https://github.com/alejandrofrigo/IAO/pull/487
+- Branch: `fix/public-discovery-smoke-first-contact-20261231`
+- Exact head: `24f26ee095e070314bc00627463923fa2d7e5136`
+- Base: `main` at `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`
+- Changed files:
+  - `scripts/p2p_public_discovery_smoke.py`
+  - `tests/test_p2p_public_discovery_smoke.py`
+- The smoke harness now accepts up to eight replaceable first-contact multiaddrs through repeated `--bootstrap` flags or `IAO_LIBP2P_BOOTSTRAP`, deduplicates them, and records only whether routes were configured (not their values).
+- Regression tests cover empty first-contact configuration, environment/CLI combination, deduplication and bounds.
+- The existing zero-default-bootstrap policy is preserved. Discovery still does not grant membership or capabilities.
+- This removes a test-harness gap; it does not yet create autonomous first-contact discovery or prove public reachability.
+
+### Exact-head validation started
+- Push IAO CI: run [53021112285](https://github.com/alejandrofrigo/IAO/actions/runs/53021112285), pending at inspection.
+- Push mobile browser integration: run [53021112239](https://github.com/alejandrofrigo/IAO/actions/runs/53021112239), in progress at inspection.
+- Push container qualification: run [53021112240](https://github.com/alejandrofrigo/IAO/actions/runs/53021112240), pending at inspection.
+- Push quality gate: run [53021112256](https://github.com/alejandrofrigo/IAO/actions/runs/53021112256), pending at inspection.
+- No PR-event runs were visible at the first poll. Recheck the exact head before reporting validation complete.
+
+### Next exact action
+1. Refresh all #487 exact-head push and PR checks; inspect any failure and fix only demonstrated defects.
+2. Continue the actual first-contact path: inspect the Mainline/Iroh #453/#456 client/index pairing and design a decentralized way for a clean node to discover multiple replaceable address-index candidates without bundling a single operator or relying on a centrally controlled list.
+3. Validate public announcement and lookup from separate network environments when an existing authorized environment can do so; do not deploy or enroll a paid/external service without explicit authorization.
+4. Keep #487 draft/unmerged and preserve main/scheduled workflows.
