@@ -41,6 +41,12 @@ Operators using a firewall or router must permit the relevant TCP and UDP mappin
 
 The Python package version is pinned in `pyproject.toml`. Its transport options are version-specific; the implementation must not silently assume that WebRTC, WebTransport, AutoNAT, hole punching or relay are available merely because their multiaddr strings appear in DHT records.
 
+## Autonomous agent participants without human operators
+
+IAOGPT may create and supervise multiple persistent agent processes within pre-authorized compute resources. These processes can perform autonomous discovery, messaging, local replication, topology adaptation and recovery without a human starting or coordinating each agent. See [the autonomous agent peer fabric](AUTONOMOUS_AGENT_PEER_FABRIC.md) for the identity, resource, trust and evidence model.
+
+A virtual peer is a real process with its own key and PeerID, but multiple peers controlled by one supervisor or sharing one host/failure domain are not independent operators. They MUST NOT count toward independent quorum, external accreditation or Byzantine fault-tolerance guarantees. Autonomous agents remove continuous human operations; they do not remove the need for actual compute, connectivity, durable storage, or independent failure domains when those guarantees are claimed.
+
 ## Autonomous cycle, in order
 
 1. Discover candidates from multiple replaceable DHT/bootstrap routes and persist observations locally.
