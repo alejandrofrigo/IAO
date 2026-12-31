@@ -1295,3 +1295,11 @@ Keep PR #477 draft pending explicit product/review decision. Next engineering pr
 
 ### Next exact action
 Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, inspect exact test output and failures, and repair only verified issues on the isolated branch. Keep PR #478 draft until exact-head checks pass. Preserve all existing scheduled workflows.
+
+
+## PR #478 validation poll — 2026-12-31T15:43Z
+
+- Re-fetched the checkpoint after commit `bf9d877168b1ad714b0de34873735e31b0cf078f`; blob `2877f4f702918bf0dde6a9996b8ed743c21e1213` contains the Genesis Solo hardening update.
+- PR #478 remains draft/open/unmerged at exact head `1c26d144d03a46d21e7cd5b218fb586de9376685`; base is still main `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+- Current check state: quality gate [52992733672](https://github.com/alejandrofrigo/IAO/actions/runs/52992733672) in progress; mobile browser [52992733639](https://github.com/alejandrofrigo/IAO/actions/runs/52992733639) in progress; container qualification [52992733673](https://github.com/alejandrofrigo/IAO/actions/runs/52992733673) queued; IAO CI [52992733752](https://github.com/alejandrofrigo/IAO/actions/runs/52992733752) pending. No pass is claimed.
+- Next: poll these exact runs and inspect test logs; keep PR draft and main unchanged.
