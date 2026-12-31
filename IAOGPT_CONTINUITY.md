@@ -1925,3 +1925,35 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - Push runs remain active/queued: CI [53021112285] pending; mobile [53021112239] in progress; container [53021112240] queued; quality [53021112256] in progress.
 - PR-event runs are now present: Pages [53021127707] queued; persistent worker [53021127768] in progress; container [53021127804] queued; autonomous self-review [53021127857] in progress; portable peer package [53021127760] in progress; quality [53021127833] queued; CI [53021127791] in progress; execution node [53021127684] in progress; persistent onion [53021127697] in progress; mobile [53021127762] in progress; public P2P discovery evidence [53021127744] in progress.
 - No exact-head validation is complete yet. No success is claimed. The public discovery run must be inspected for actual first-contact route counts and connection outcomes, not just workflow conclusion.
+
+
+## IAOGPT resume — 2026-12-31T19:02Z — public discovery artifact and self-hosted Mainline index
+
+### Live reconciliation
+- Re-read this checkpoint from ops/iaogpt-continuity; source blob before this append: e767e5d19d8f3fe9aeba9154e3c197cfab34c87b.
+- Latest commits query confirms main remains e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36.
+- No merge, deployment, release, paid resource, or scheduled-workflow change was performed.
+
+### PR #487 — actual public discovery result
+- PR #487 exact head: 24f26ee095e070314bc00627463923fa2d7e5136; remains draft/open/unmerged.
+- Mobile run https://github.com/alejandrofrigo/IAO/actions/runs/53021112239 and quality run https://github.com/alejandrofrigo/IAO/actions/runs/53021112256 succeeded on push.
+- PR-event quality 53021127833, mobile 53021127762, Pages 53021127707, persistent worker 53021127768, portable peer package 53021127760, onion qualification 53021127697, and autonomous self-review 53021127857 succeeded. CI 53021127791, container 53021127804, and execution node 53021127684 were still running at inspection. Push CI 53021112285 and container 53021112240 were also still running.
+- Public discovery run https://github.com/alejandrofrigo/IAO/actions/runs/53021127744 completed its job successfully, but artifact 18352893110 proves the observation was negative: BOOTSTRAP_UNAVAILABLE, NO_PEER_PATH, configured_first_contact_routes=0, connected_bootstrappers=0, routing_peers_discovered=0, authenticated_connections=0, federation_admitted_peers=0. NAT traversal had zero candidates and AutoNAT UNKNOWN. Manifest SHA-256 a9de9fde69c4fda14f02a9a9fdca1306165323c56ea150d5a24500248e6d49e9.
+- Sovereign cycle artifact 18353037529 says SKIPPED_EPHEMERAL_RUNTIME, admitted=0, attempted=0, durable_replication_verified=false, source_loss_recovery_verified=false. No federation capability was gained by #487. Its route-input code path was not exercised because the workflow provided no route values.
+
+### New architecture defect and correction PR #488
+- Inspection of #453/#456/#457 revealed the native Iroh Mainline client still calls AddrIndex::builder(dht), but only discovers an address-index service if one is already announced in the Mainline DHT. #456 builds a standalone service but does not make ordinary native peers contribute one.
+- PR #488: https://github.com/alejandrofrigo/IAO/pull/488
+- Branch: feat/iroh-self-hosted-mainline-index-20261231
+- Base: feat/iroh-mainline-signed-address-records-20261229 at #457 head 24848d587d4da87868646f7e34d157a2114b22a8; PR intentionally stacked on #457, not main.
+- Exact head: 628aaeb86f3a322244a1cc327f5982080df2de6b.
+- Changed paths: native/iroh-mainline/src/main.rs and native/iroh-mainline/Cargo.toml.
+- Runtime now starts a configurable Mainline DHT server (default UDP 60125), attaches the replaceable udp-addr-index service to the same DHT instance, then builds its AddrIndex publisher/resolver. Every participating native peer can contribute an independently operated index service; no fixed operator or curated directory is introduced. Startup IPC reports the role/port. Signed BEP44 address record publication and separate membership/consent checks are retained.
+- Added port validation tests and explicit runtime dependency. Both changed files were fetched back and checked for the new service attachment and dependency.
+- No Rust toolchain is available in the current execution container. Native Rust workflow in the existing branch is configured for pull_request and push to main; no exact-head #488 native workflow run was visible at initial poll. Generic push checks were queued/running, but they are not a substitute for native Rust format/test/Clippy/build. Must obtain and inspect exact-head native qualification before treating #488 as validated.
+- This is an implementation proposal, not verified public discovery. Public UDP reachability, Mainline DHT bootstrap, multi-provider discovery, public Iroh connection and IAOGPT identity/admission still require separate evidence.
+
+### Next exact action
+1. Trigger or otherwise obtain the native Rust 1.91 workflow for exact #488 head; inspect format, tests, Clippy, release build and artifact. Fix any concrete failures.
+2. Extend the local Mainline integration test to exercise the production startup path where the same DHT instance both hosts the replaceable index service and publishes/resolves endpoint records; verify a second DHT client discovers the index and resolves a signed address.
+3. Only after local same-instance test passes, run public DHT discovery from a clean node. Keep #488 draft and all branches unmerged; preserve main and scheduled workflows.
