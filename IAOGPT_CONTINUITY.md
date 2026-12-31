@@ -2022,3 +2022,27 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 
 ### Exact next action
 - Wait for the user to identify/authorize a persistent, Internet-reachable machine as the first replaceable deployment target. Do not request private keys in chat; configure its SSH identity through protected repository secrets and validate the persistent state volume out of band. Do not provision paid hosting or make any vendor indispensable. Until a target and secure connection details exist, do not claim or trigger a real external deployment; preserve all scheduled workflows.
+
+
+## Android APK autonomous qualification — 2026-12-31T19:25Z
+
+### Live reconciliation and findings
+- Live `main` HEAD remains `fa7d75879432a84514c899d64e60600d3cba8732`; the recent-commit query confirms it is still the latest main commit.
+- The durable checkpoint previously fetched from `ops/iaogpt-continuity` was stale relative to the current mainline and still described the external-host deployment blocker. This update records the Android qualification path separately; it does not rewrite the historical deployment findings.
+- Android implementation assets were located on `feat/automatic-peer-admission-genesis-20261213`. The app source includes an owner-consented foreground P2P service, Ed25519 identity, separate network/storage consent, local encrypted storage opt-in, explicit pause/revocation, and no silent enrollment. This code is not yet integrated into `main` and is not a physical-device install.
+- Existing Android workflow run [49076219256](https://github.com/alejandrofrigo/IAO/actions/runs/49076219256) built the host Rust library, generated Kotlin UniFFI bindings, built arm64-v8a and x86_64 native libraries, and assembled the APK successfully. It then failed because the emulator device never appeared: `adb: device 'emulator-5554' not found`; the emulator action timed out. The emulator step failed, ABI verification and APK artifact upload were skipped. No APK artifact was produced.
+- Existing diagnostic PR #139 proposes enabling `ANDROID_I_WANT_MY_TCG=yes` for software CPU emulator boot and collecting logcat if the app process exits. It remains open/unmerged; its exact head is `3996107013d087188c3c7d54fe5750c645e92f5b`.
+
+### New isolated qualification proposal
+- Created branch `build/android-apk-qualification-20261231` from Android implementation head `ece57b3d04fdc21b468a6f900ee309f5a29bc926`.
+- Updated only `.github/workflows/android-edge-client.yml`: added `workflow_dispatch`, allowed `build/**` push triggers, enabled TCG software-emulator fallback, and added failure logcat output. Existing Rust/NDK/Gradle build, Android emulator consent-safety checks, ABI packaging verification, and debug APK artifact upload remain in the workflow.
+- Commit: `214d840a5b472bc6f3f664b711006456f32d7cf5`.
+- Opened draft PR #489: https://github.com/alejandrofrigo/IAO/pull/489, base `main` at `fa7d75879432a84514c899d64e60600d3cba8732`; GitHub reports 2 changed files. PR remains draft/unmerged.
+- At this checkpoint refresh, no workflow run was returned for the PR head. Do not infer that the modified Android workflow ran; first determine why Actions did not start (workflow-file availability on base, repository Actions policy, or event/check registration) and use an already-enabled workflow path or supported manual dispatch without changing unrelated cycles.
+- No APK artifact, emulator launch success, physical Android installation, persistent phone runtime, or public federation is yet accredited.
+
+### Next exact action
+1. Determine why PR #489 has no workflow runs/checks. Inspect repository Actions availability and existing mainline workflow entry points. Do not add Android build to or alter recurring mainline cycles unless necessary; prefer a dedicated isolated qualification trigger.
+2. Make the dedicated workflow executable from a supported trigger; run exact-head Rust/NDK/Gradle build, emulator install/launch, consent-off service check, ABI verification and APK upload. Inspect artifact metadata and checksum.
+3. If the emulator remains unavailable, preserve the built APK by moving artifact upload to an unconditional post-build step while keeping emulator qualification separately marked failed; never report emulator qualification as success when it did not run.
+4. Keep PR #489 draft and do not merge or publish a release until the app builds and emulator checks pass. Physical installation still requires the device owner's local confirmation/installation step; ChatGPT cannot directly install an APK on the user's Android device.
