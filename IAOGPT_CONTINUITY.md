@@ -1719,3 +1719,25 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Poll all four PR #484 push runs and corresponding pull-request event runs. Inspect any failing job logs. The critical expected result is the mobile browser flow passing through `UNBOUND_READ_ONLY` → root-signed association → `IDENTITY_BOUND_READ_ONLY`, while `/v1/me` and device binding remain blocked until association is complete.
 2. If exact-head checks pass, keep PR #484 draft pending user authorization; then rerun PR #483 mobile against the corrected base or close it as superseded only if its test-only change is no longer needed.
 3. Continue validated Genesis Mesh work in parallel: PR #478 (local Genesis/identity path hardening), #480 (GossipSub scoring characterization), and #477 (owner content recovery after replica restart). Do not merge or deploy without explicit authorization.
+
+## Follow-up acceleration — 2026-12-31T18:31Z
+
+### PR #484 validation progress
+- Exact head remains `59d2fcdf8b0d7b27eda39120ce21cd56c2a50091`.
+- Push mobile browser `53016914527`: success; push quality gate `53016914564`: success. Push CI `53016914502` is pending and container qualification `53016914566` is in progress.
+- PR-event mobile `53016945334`: success; PR-event quality `53016945311`: success; PR-event CI `53016945289`, container qualification `53016945249`, peer distribution `53016945248`, and ephemeral execution-node run `53016945269` remain in progress. Other completed PR-event checks include persistent worker, build supervisor, Pages build, onion validation, Termux qualification, portable peer package and autonomous self-review.
+- No merge/deployment. Critical mobile path now passes in both push and PR-event validation, but full exact-head qualification is not complete.
+
+### GossipSub scoring gap and draft remediation PR #485
+- Inspected PR #480's passing characterization tests and pinned upstream py-libp2p `v0.8.3` source. IAOGPT's previous `GossipSub` constructor left all score weights at zero and all acceptance thresholds at negative infinity, so peer-score gates were permissive by default.
+- Verified upstream `Pubsub` implementation calls `scorer.on_invalid_message(msg_forwarder, topic)` when a subscribed topic validator rejects a message. Verified `GossipSub` accepts an explicit `score_params` argument.
+- Created branch `fix/gossipsub-invalid-message-score-gates-20261231` from PR #480 head `9730632539886e899e73e2ab1bc600f7cbacd1bf` and draft PR #485: https://github.com/alejandrofrigo/IAO/pull/485.
+- Exact head `8cfbeb05af7fa646e44011c504675d5281153af9`; changes only `omega/federation_gossipsub.py` and `tests/test_federation_gossipsub_scoring.py`.
+- Configures bounded/decaying P4 invalid-message penalties and explicit publish/gossip/graylist/PX thresholds. Tests the actual IAOGPT bus configuration and verifies progression from neutral to publish/gossip/PX rejection and graylisting after repeated invalid topic messages.
+- Other scoring dimensions (delivery rewards, global behavior penalties and IP-colocation) remain disabled pending separate qualification; no score grants or revokes federation membership/capabilities.
+- PR #485 remains draft. Push CI `53017269996`, mobile `53017269906`, container `53017269917`, quality `53017269990`; PR-event CI `53017286513`, mobile `53017286450`, container `53017286556`, quality `53017286483`; all except persistent-worker PR check are queued/in progress. No test success claimed yet.
+
+### Next exact action
+1. Finish exact-head push and PR-event validation for #484 and #485; inspect all failures, especially py-libp2p scoring contract and API identity session tests.
+2. Keep #484 and #485 draft/unmerged. Once #484 passes all required checks, use it as the corrected API base for the #483 browser test and rerun the mobile flow without weakening the authorization gate.
+3. Continue parallel validation of #477, #478 and #480. Preserve `main`, scheduled cycles, and all deployment settings.
