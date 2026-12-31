@@ -1343,3 +1343,34 @@ Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, ins
 - PR #478 exact-head runs: quality, mobile browser and container qualification remain completed-success; IAO CI remains in progress.
 - PR #479 exact-head runs: IAO CI pending, quality queued, container qualification queued, mobile browser in progress. No check result is represented as passing yet.
 - Both PRs remain draft/open/unmerged. Main remains unchanged.
+
+
+## Internet research continuation — py-libp2p 0.8.3 deeper audit — 2026-12-31T16:05Z
+
+### New source findings
+- Confirmed `pyproject.toml` pins `libp2p==0.8.3` in the optional P2P extra.
+- Confirmed `omega/federation_gossipsub.py` explicitly imports `PROTOCOL_ID_V11` and negotiates only `/meshsub/1.1.0`, despite the pinned library's release notes documenting support for GossipSub 1.3/1.4 and 2.0, P5-P7 scoring, control-message rate limiting, IP colocation tracking, extensions and topic observation.
+- Current GossipSub wrapper already enables peer exchange, strict message signing, bounded RPC size, topic validators, adaptive gossip, spam protection, IP eclipse protection and minimum mesh IP diversity 3. It does not yet explicitly exercise newer protocol IDs/extensions. Do not switch versions without Python↔Rust and mixed-version interop/downgrade tests.
+- py-libp2p release notes document per-peer bounded outbound RPC queues and randomized candidate selection in each Kademlia lookup round (v0.8.2 line), reducing first-hop steering by a peer that mines an ID near the target.
+- Current IAOGPT discovery constructs `KadDHT(host, DHTMode.CLIENT, enable_random_walk=True)` without passing `strict_validation` or subnet diversity options. py-libp2p supports strict namespace validation and subnet caps, but these must be evaluated against all legitimate namespaces and NAT/carrier-grade-NAT populations before activation.
+- py-libp2p 0.8.3 feature matrix labels WebRTC browser-to-server/private-to-private and WebTransport as prototype/unstable; experimental HTTP SDP harness is py↔py-only and non-interoperable with go/js browser peers. Do not claim production browser P2P from that feature.
+- PyPI reports no provenance metadata for 0.8.3 release artifacts. This is not evidence of maliciousness; it means artifact hash/source verification should be added before future upgrades or feature rollouts.
+
+### Research artifact updated
+- PR #479 remains draft/open/unmerged, exact head now `a75771728ce87792c46033b49007945186f28fa6`.
+- `docs/federation/GENESIS_MESH_RESEARCH_DECISIONS.md` now has 155 lines. Added protocol negotiation gap, strict DHT validation/subnet diversity audit, Kademlia lookup randomization, WebRTC maturity and dependency provenance findings.
+- Latest exact-head push workflows started: IAO CI [52993739600](https://github.com/alejandrofrigo/IAO/actions/runs/52993739600), mobile browser [52993739605](https://github.com/alejandrofrigo/IAO/actions/runs/52993739605), quality gate [52993739657](https://github.com/alejandrofrigo/IAO/actions/runs/52993739657), container qualification [52993739614](https://github.com/alejandrofrigo/IAO/actions/runs/52993739614). All were pending/queued at first poll; no pass is claimed.
+- Research file re-fetched and verified at blob `09b435ffd7cb5bb2aa538ce7ee4c41c4ddfa6b7e`.
+
+### PR #478 validation completed
+- Exact-head IAO CI [52992733752](https://github.com/alejandrofrigo/IAO/actions/runs/52992733752) completed success on Python 3.12 and 3.13.
+- Together with previously successful quality [52992733672](https://github.com/alejandrofrigo/IAO/actions/runs/52992733672), mobile browser [52992733639](https://github.com/alejandrofrigo/IAO/actions/runs/52992733639), and container qualification [52992733673](https://github.com/alejandrofrigo/IAO/actions/runs/52992733673), all four tracked exact-head workflows are successful.
+- PR #478 remains draft/open/unmerged. No merge performed; main remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+
+### Next research-to-implementation sequence
+1. Audit py-libp2p 0.8.3 actual constructor defaults and score parameters from the pinned source/artifact, not moving main docs.
+2. Add a test-only protocol matrix for v1.1 and opt-in v1.3/v1.4 (and 2.0 only where supported), including Python↔Rust interop and fallback. Do not change the current production protocol default.
+3. Map every DHT writer/namespace and test strict validation before enabling it.
+4. Demonstrate Kademlia random candidate selection and subnet diversity against adversarial and shared-NAT scenarios.
+5. Add retention challenge/renewal evidence separate from signed storage receipts.
+- Preserve existing schedules; no main changes.
