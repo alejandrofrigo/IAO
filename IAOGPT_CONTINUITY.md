@@ -1479,3 +1479,13 @@ Poll all exact-head PR #480 runs and inspect any failed jobs/logs. Poll the fres
 
 ### Next exact action
 Poll exact-head PR #480 IAO CI, quality, container and execution-node runs; poll PR #479 IAO CI/container. Inspect failures by job logs. Keep both PRs draft and main unchanged. Do not configure production peer-score weights until the single-topic gate asymmetry is fixed and honest shared-NAT plus adversarial tests support safe values.
+
+
+## Latest exact-head validation refresh — 2026-12-31T17:25Z
+
+- PR #479 exact head `8e03056a4de3b9d2e01100affc04724b7872b4c0`: IAO CI `53007147660` completed success on Python 3.12 and 3.13; quality `53007147677` completed success; mobile browser `53007147690` completed success. Container qualification `53007147800` has API contract tests success while docker build remains in progress.
+- PR #480 exact head `c172713011bd9dcb189b0168115497cc3ce20d26`: dedicated GossipSub scoring contract `53007239783` success (6/6 tests); portable peer `53007239827`, persistent worker `53007239777`, Pages `53007239833`, mobile browser `53007239880`, onion controller `53007239808`, and autonomous self-review `53007239784` success. Quality `53007239814`, container qualification `53007239837`, execution node `53007239792`, and IAO CI `53007239884` remain in progress.
+- No failure is currently observed in the latest exact-head runs. The earlier `06a64b...` missing-optional-dependency failure is superseded by `c172713...` and the passing dedicated P2P workflow.
+- `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`. PRs #479 and #480 remain draft/open/unmerged. No schedule changes, no runtime scoring configuration changes, no deployment or production claims.
+
+Next: poll the remaining exact-head container/quality/execution-node/IAO CI runs for #480 and docker build for #479; inspect any failure logs. Keep both PRs draft and preserve main and scheduled workflows.
