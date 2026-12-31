@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 
 import pytest
 
@@ -101,3 +103,40 @@ def test_pending_count_is_peer_scoped(tmp_path):
     journal.enqueue("peer-00000002", envelope(), event_id="two")
     assert journal.pending_count("peer-00000001") == 1
     assert journal.pending_count("peer-00000002") == 1
+
+
+def test_replication_database_is_private_after_creation_and_reopen(tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX permission bits are not portable to Windows")
+    path = tmp_path / "private" / "replication.sqlite3"
+    journal = ReplicationJournal(path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+    os.chmod(path, 0o644)
+    restarted = ReplicationJournal(path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert restarted.status()["inbox_events"] == 0
+
+
+def test_replication_journal_rejects_symlinked_parent(tmp_path):
+    real_parent = tmp_path / "real-state"
+    real_parent.mkdir()
+    linked_parent = tmp_path / "linked-state"
+    linked_parent.symlink_to(real_parent, target_is_directory=True)
+
+    with pytest.raises(
+        RuntimeError, match="REPLICATION_PATH_ANCESTOR_MUST_NOT_BE_SYMLINK",
+    ):
+        ReplicationJournal(linked_parent / "replication.sqlite3")
+
+
+def test_replication_journal_rejects_symlinked_database_file(tmp_path):
+    real_path = tmp_path / "real.sqlite3"
+    real_path.write_bytes(b"not a database")
+    linked_path = tmp_path / "linked.sqlite3"
+    linked_path.symlink_to(real_path)
+
+    with pytest.raises(
+        RuntimeError, match="REPLICATION_PATH_ANCESTOR_MUST_NOT_BE_SYMLINK",
+    ):
+        ReplicationJournal(linked_path)
