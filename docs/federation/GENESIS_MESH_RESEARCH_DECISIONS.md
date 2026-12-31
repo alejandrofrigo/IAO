@@ -1,0 +1,103 @@
+# Genesis Mesh — research-backed architecture decisions
+
+**Research snapshot:** 2026-12-31. This is a source-backed design record, not proof of global deployment or reachability.
+
+## 1. Governing decision
+
+IAOGPT Genesis Mesh remains peer-owned and self-certifying. No online Network Authority, global registry, vendor gateway, relay, bootstrap peer, cloud service or repository may become a required trust root or indispensable runtime component. External projects and standards are references and optional interoperable protocols, not automatic dependencies.
+
+A separate public project also named Genesis Mesh documents useful concepts such as cryptographic identity, policy boundaries, revocation and auditable actions. Its documented architecture also includes an online Network Authority that issues join certificates and distributes revocation lists. IAOGPT adopts none of that central-authority dependency. Source: https://docs.genesismesh.org/
+
+## 2. Findings mapped to existing IAOGPT code
+
+### Identity and authorization
+- W3C DID Core allows controller-verifiable decentralized identifiers without requiring a centralized registry or certificate authority: https://www.w3.org/TR/did-1.0/
+- UCAN describes local-first, public-key-verifiable delegated capabilities. It also warns that executors must verify resource ownership and that offline revocation has limits: https://github.com/ucan-wg/spec
+- IAOGPT already has local Ed25519 identity, signed Genesis, signed peer records and bilateral consent/admission.
+
+**Decision:** keep local Ed25519 and bilateral admission as trust roots. Evaluate UCAN as an optional capability interchange format only if ownership, attenuation, expiry and offline revocation semantics are checked locally. No central DID resolver or issuer. Discovery or a valid token never grants membership or resource consent.
+
+### DHT and content routing
+- libp2p Kademlia supports peer and content routing; signed records are validated on retrieval: https://libp2p.io/docs/dht
+- IPFS separates provider discovery from block exchange; CIDs identify content rather than location: https://docs.ipfs.tech/concepts/how-ipfs-works/
+- Inspected IAOGPT code has separate `/ipfs` discovery and `/iaogpt` application DHT namespaces, durable record stores, signed peer records and provider records.
+
+**Decision:** preserve namespace separation and treat DHT/provider results as untrusted hints. Verify signatures, expiry, peer-key binding, content hash and signed receipt after retrieval. Prototype CID/multihash and Merkle-DAG compatibility behind a versioned adapter; no mandatory IPFS daemon, gateway or hosted pinning service.
+
+### Gossip and hostile-peer resistance
+- GossipSub v1.1 specifies adaptive gossip, peer scoring, outbound mesh quotas, backoff and eclipse/Sybil resistance: https://github.com/libp2p/specs/blob/master/pubsub/gossipsub/gossipsub-v1.1.md
+- IAOGPT's `omega/federation_gossipsub.py` already configures GossipSub v1.1 with strict signing, topic allow-lists, bounded messages, validators, expiry, persistent replay journal, mesh degree 6 (low 4/high 12), peer exchange, adaptive gossip, spam protection, eclipse protection and minimum mesh IP diversity 3.
+
+**Decision:** reuse the existing shared bus. Audit the pinned py-libp2p version and test effective peer score thresholds, outbound quota, backoff and peer-exchange validation. The wrapper does not explicitly set all these values, so their effective activation must be established rather than assumed. Add adversarial tests for replay, poisoned peer exchange, IP colocation/eclipse, invalid key bindings, malformed records and fanout limits. Gossip never grants admission or execution rights.
+
+### NAT traversal, relays and Tor
+- libp2p DCUtR enables direct connection upgrade through a relay without centralized signaling: https://libp2p.io/docs/dcutr
+- libp2p hole punching uses reachability assessment, optional relay reservation and synchronized dialing: https://libp2p.io/docs/hole-punching
+- Tor onion services use introduction and rendezvous points: https://spec.torproject.org/rend-spec/introduction-protocol.html and https://tpo.pages.torproject.net/core/torspec/rend-spec/rendezvous-protocol.html
+- IAOGPT already separates NAT traversal from trust, makes relay HOP separately opt-in, and supports signed onion records.
+
+**Decision:** direct QUIC/TCP first; DCUtR and replaceable relay peers are optional fallbacks. A relay transports bytes, never becomes authority or required coordinator. Tor is an optional privacy/reachability overlay, not a direct connection path. Measure direct, relay and onion outcomes separately.
+
+### Browser connectivity
+- libp2p WebRTC supports browser-to-server direct connections; browser-to-browser often uses a relay for signaling: https://libp2p.io/docs/webrtc
+- ICE address exposure has privacy implications: https://www.rfc-editor.org/rfc/rfc8828.html
+
+**Decision:** WebRTC remains optional and capability-negotiated. Do not claim universal relay-free browser-to-browser connectivity. Minimize ICE candidate exposure and qualify privacy and signaling paths separately from persistent storage or federation membership.
+
+### Integrity and persistence
+- IPFS CIDs verify content by recomputing hashes; Bitswap exchanges blocks between peers: https://docs.ipfs.tech/concepts/how-ipfs-works/ and https://docs.ipfs.tech/concepts/bitswap/
+- IPFS pinning protects data from local garbage collection but does not magically guarantee permanence; retention depends on nodes keeping content: https://docs.ipfs.tech/concepts/persistence/
+- IAOGPT already has encrypted shard manifests, SHA-256 hashes, publisher signatures, separately consented quotas, signed replica receipts and source-loss recovery tests.
+
+**Decision:** keep ciphertext-only replication, owner-held keys and signed receipts. Extend evidence to distinguish (a) signed receipt, (b) current re-fetch/hash success and (c) durable retention lease with renewal. Prototype CID-compatible addressing without making IPFS services mandatory.
+
+### Group messaging
+- RFC 9750 describes MLS architecture; MLS (RFC 9420) provides group key agreement with forward secrecy and post-compromise security, and can fit federated or P2P delivery: https://www.rfc-editor.org/rfc/rfc9750.html
+
+**Decision:** evaluate MLS for future multi-party chat groups requiring epoch-based membership/key rotation. Do not insert it into storage replication without a concrete group-messaging requirement.
+
+## 3. Repository implementation map
+
+| Capability | Existing code/evidence | Decision |
+|---|---|---|
+| Local self-certifying Genesis | `omega/genesis_mesh.py` | Keep; no online authority |
+| Bilateral admission | `omega/sovereign_libp2p_transport.py` and federation modules | Keep distinct from discovery |
+| DHT | Python discovery + Rust `kad` host | Keep signed records and namespace separation |
+| GossipSub v1.1 | `omega/federation_gossipsub.py` | Reuse; audit effective score controls |
+| NAT traversal | `omega/libp2p_nat_traversal.py`, Rust AutoNAT/DCUtR | Direct-first, relay optional |
+| Onion records | `omega/onion_discovery.py` and gossip topic | Optional transport |
+| Encrypted replication | `omega/edge_replication.py`, Rust edge-core | Keep consent, quotas, receipts, recovery |
+| Content addressing | SHA-256 manifests/provider keys | Prototype CID/multihash adapter |
+| Browser transport | WebRTC/ICE paths | Optional and privacy-aware |
+| Group chat | No MLS adoption established in inspected files | Research-only candidate |
+
+## 4. Ordered engineering work
+
+1. **GossipSub audit:** pin py-libp2p version and document/test effective peer scoring, outbound quotas, backoff and peer-exchange validation. Reuse the shared bus.
+2. **Discovery adversarial tests:** eclipse/IP diversity, replay across restart, forged key-to-PeerID binding, stale records and poisoned provider hints.
+3. **Retention evidence:** add expiry/renewal, capacity accounting and periodic re-fetch/hash audits. A receipt alone is not proof that bytes remain retrievable.
+4. **Content-address prototype:** CID/multihash and Merkle-DAG adapter with backward-compatible SHA-256 manifests.
+5. **Transport qualification:** separately record direct QUIC/TCP, DCUtR, relay fallback and Tor outcomes.
+6. **Browser privacy:** inspect ICE candidate exposure and browser-to-browser signaling before changing defaults.
+7. **MLS/UCAN prototypes:** only when concrete group-chat/delegated-capability requirements exist; no central issuer/resolver.
+
+## 5. Evidence limits
+
+This document records source-backed decisions and repository inspection. It does not prove public reachability, worldwide membership, permanent retention, relay-free connectivity or production deployment. Existing two-Swarm recovery evidence is loopback test evidence; public federation claims require observed public peers, bilateral signed admission, remote durable receipts, content re-fetch and source-loss recovery across persistent independent runtimes.
+
+## 6. Primary sources
+- Genesis Mesh documentation: https://docs.genesismesh.org/
+- libp2p DHT: https://libp2p.io/docs/dht
+- GossipSub v1.1: https://github.com/libp2p/specs/blob/master/pubsub/gossipsub/gossipsub-v1.1.md
+- DCUtR: https://libp2p.io/docs/dcutr
+- Hole punching: https://libp2p.io/docs/hole-punching
+- WebRTC: https://libp2p.io/docs/webrtc
+- IPFS architecture: https://docs.ipfs.tech/concepts/how-ipfs-works/
+- Bitswap: https://docs.ipfs.tech/concepts/bitswap/
+- Persistence: https://docs.ipfs.tech/concepts/persistence/
+- W3C DID Core: https://www.w3.org/TR/did-1.0/
+- UCAN: https://github.com/ucan-wg/spec
+- MLS architecture RFC 9750: https://www.rfc-editor.org/rfc/rfc9750.html
+- WebRTC IP privacy RFC 8828: https://www.rfc-editor.org/rfc/rfc8828.html
+- Tor introduction: https://spec.torproject.org/rend-spec/introduction-protocol.html
+- Tor rendezvous: https://tpo.pages.torproject.net/core/torspec/rend-spec/rendezvous-protocol.html
