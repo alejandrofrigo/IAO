@@ -181,13 +181,13 @@ def test_infrastructure_failure_retains_candidate_without_rollback(tmp_path):
     workspace = tmp_path / "repair-workspace"
     target = workspace / "omega/tools/fix.py"
     target.parent.mkdir(parents=True)
-    target.write_text("VALUE = 1\\n", encoding="utf-8")
+    target.write_text("VALUE = 1\n", encoding="utf-8")
     before = hashlib.sha256(target.read_bytes()).hexdigest()
     stager = CodeRepairStager(workspace)
     staged = stager.stage({"files": {
         "omega/tools/fix.py": {
             "expected_sha256": before,
-            "content": "VALUE = 2\\n",
+            "content": "VALUE = 2\n",
         }
     }})
 
@@ -204,7 +204,7 @@ def test_infrastructure_failure_retains_candidate_without_rollback(tmp_path):
     assert result["failure_category"] == "QUALIFICATION_INFRASTRUCTURE_UNAVAILABLE"
     assert result["recovery"] == "CANDIDATE_RETAINED_FOR_RETRY"
     assert result["activation"] == "NEVER_ACTIVATED"
-    assert target.read_text(encoding="utf-8") == "VALUE = 2\\n"
+    assert target.read_text(encoding="utf-8") == "VALUE = 2\n"
     assert stager.validate(staged["repair_id"])["status"] == "STATIC_VALIDATION_PASSED"
 
 
@@ -218,13 +218,13 @@ def test_unknown_isolated_failure_retains_candidate_for_review(tmp_path):
     workspace = tmp_path / "repair-workspace"
     target = workspace / "omega/tools/fix.py"
     target.parent.mkdir(parents=True)
-    target.write_text("VALUE = 1\\n", encoding="utf-8")
+    target.write_text("VALUE = 1\n", encoding="utf-8")
     before = hashlib.sha256(target.read_bytes()).hexdigest()
     stager = CodeRepairStager(workspace)
     staged = stager.stage({"files": {
         "omega/tools/fix.py": {
             "expected_sha256": before,
-            "content": "VALUE = 2\\n",
+            "content": "VALUE = 2\n",
         }
     }})
 
@@ -241,4 +241,4 @@ def test_unknown_isolated_failure_retains_candidate_for_review(tmp_path):
     assert result["failure_category"] == "QUALIFICATION_BLOCKED_UNCLASSIFIED"
     assert result["recovery"] == "CANDIDATE_RETAINED_FOR_REVIEW"
     assert result["activation"] == "NEVER_ACTIVATED"
-    assert target.read_text(encoding="utf-8") == "VALUE = 2\\n"
+    assert target.read_text(encoding="utf-8") == "VALUE = 2\n"
