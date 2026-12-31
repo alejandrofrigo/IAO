@@ -1214,3 +1214,22 @@ Build an isolated, loopback-only three-node py-libp2p integration test (one expl
 
 ### First next engineering action
 Extend the existing Rust two-peer restart/source-loss integration test to verify the full owner-authorized content-recovery path after fetching ciphertext from the restarted replica: signed manifest verification, recovery-envelope binding, decryption with an owner-supplied recovery key, plaintext digest equality, and a negative assertion that recovery secrets are not persisted on the replica. Keep the storage scope opt-in and ciphertext-only at the replica. Run the dedicated Rust edge-core workflow on an isolated branch/PR, inspect all exact-head checks and artifacts, and retain loopback/public-NAT/independent-operator distinctions. Do not modify main or cancel any existing scheduled cycles.
+
+
+
+## Genesis Mesh owner-content recovery test opened — 2026-12-31T15:20Z
+
+### Live state
+- Reconciled live `main`: `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36` (unchanged).
+- PR #476 remains draft/open/unmerged at `f9a1521f2638cd6a060fa9059c603f2895bb9286`; PR #475 remains draft/open and targets its diagnostic base branch. PR #474 remains draft/open. No existing PR was merged, closed, or modified.
+- PR #477 opened as draft: [test(p2p): recover owner content after replica restart](https://github.com/alejandrofrigo/IAO/pull/477). Branch `test/genesis-mesh-owner-recovery-after-replica-loss-20261231`; current head `588d98e139b59a7e9648d96f9afcc1e65a6167ec`.
+- The existing integration test now wraps the content-encryption key in an owner-held recovery envelope bound to the ciphertext digest, includes the envelope and nonce in the publisher-signed manifest, fetches ciphertext after source loss and replica restart, invokes `recover_content_from_signed_manifest` with the owner-supplied key, checks recovered plaintext SHA-256, and recursively asserts the raw and hex owner recovery key are absent from replica-owned files.
+- Storage remains explicit opt-in; the replica receives ciphertext and a wrapped DEK only. This remains a loopback test and does not establish public-network reachability or independent operators.
+
+### Validation in progress
+- Current-head dedicated Rust edge-core workflow [52988928169](https://github.com/alejandrofrigo/IAO/actions/runs/52988928169): queued; jobs `rust-edge-core` and `Peer client portability (Windows)` queued.
+- Current-head IAO CI [52988928181](https://github.com/alejandrofrigo/IAO/actions/runs/52988928181), quality gate [52988928161](https://github.com/alejandrofrigo/IAO/actions/runs/52988928161), container qualification [52988928106](https://github.com/alejandrofrigo/IAO/actions/runs/52988928106), autonomous self-review [52988928120](https://github.com/alejandrofrigo/IAO/actions/runs/52988928120), and native P2P/Tor runtime [52988928107](https://github.com/alejandrofrigo/IAO/actions/runs/52988928107) are pending/queued at this checkpoint. No test result is claimed yet.
+- An earlier workflow attempt for pre-format head `487b793864be209afd9c5fa653545ca7ee7b8137` is obsolete; use only checks for current head `588d98e139b59a7e9648d96f9afcc1e65a6167ec`.
+
+### Next action
+Poll all current-head PR #477 runs, inspect the dedicated Rust job logs and artifacts, fix any failure on the isolated branch, and rerun. Keep PR #477 draft and do not merge or change main until the complete required checks pass. Preserve existing cycles and avoid public-NAT claims without a verified reachable relay candidate.
