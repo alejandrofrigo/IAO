@@ -1623,3 +1623,27 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
   - No PR-event workflows were returned for this exact head yet. Do not declare #482 fully qualified until required exact-head CI/container checks and PR checks complete.
 - No code or live state changed in this polling step; no deployment, merge, or scheduled workflow interruption.
 - Next: poll `53011005816` and `53011006378`, inspect any failed step logs, and confirm PR-event checks for `ca195046...`. Preserve both draft PRs and `main`.
+
+
+## Continuity refresh — PR #482 pull-request validation regression — 2026-12-31T17:50Z
+
+- Re-read the durable checkpoint from `ops/iaogpt-continuity`; source blob before this update: `e0db2eb30129efa76a2bbdef9f948bb213e734a5`.
+- Live repository reconciliation: `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`. PR #481 remains draft/open/unmerged and its corrected exact head `4cae1ec54aeac13f7d08ed25672609a2543f37d8` retains the 12 successful PR-event workflows documented above. PR #482 remains draft/open/unmerged, stacked on #481, corrected head `ca19504673434ad36f3ef7e73a66da8ac53ed45b`.
+- PR #482 exact-head checks now observed:
+  - Push mobile run `53011005725`: success.
+  - Push quality run `53011005734`: success.
+  - Push container qualification `53011006378`: success (Docker qualification and API contract jobs).
+  - Push CI `53011005816`: Python 3.12 and 3.13 were still running at last poll.
+  - Pull-request quality `53011011923`: success.
+  - Pull-request persistent worker contract `53011012045`: success.
+  - Pull-request mobile `53011011884`: failed in job `164140550990`, test `tests/browser/test_operator_identity_mobile.py::test_mobile_chromium_bootstrap_login_and_read_only_device_binding`, assertion at line 210: after login the primary-device binding button remained disabled. Job log confirms root identity registration and operator login succeeded before the failing gate assertion.
+  - Pull-request CI `53011011875`: Python 3.12 and 3.13 full test suites still in progress at last poll.
+  - Pull-request container qualification `53011012017`: success (Docker build and API contract jobs).
+- PR #482 changes only `omega/self_evolution_runtime.py` and `tests/test_self_evolution_runtime.py`; the failed mobile test is outside its changed-file set. The UI gate in `web/operator-identity.js` enables primary-device binding only when the authenticated session authority is exactly `IDENTITY_BOUND_READ_ONLY`. The failing test currently asserts binding immediately after login without exercising the separate “Asociar sesión autenticada” action. Treat this as a test-flow/state-machine mismatch to investigate, not permission to weaken the authorization gate. Do not enable binding without the required authority.
+- No changes to `main`, product source, activation policy, scheduled workflows, deployment or live runtime were made in this inspection. No workflow was rerun or cancelled.
+
+### Next exact action
+
+1. Poll PR-event CI run `53011011875` and push CI run `53011005816` to completion for exact head `ca195046...`.
+2. Trace the operator identity state machine and test sequence around login, authenticated-session association and primary-device binding. Determine whether the test omitted the required association step or the UI/API authority transition is wrong. Preserve the authorization gate; fix only the proven defect on an isolated draft branch/commit.
+3. Rerun the relevant mobile workflow and confirm all exact-head required PR checks. Keep PRs #481/#482 draft, preserve scheduled cycles, and leave `main` unchanged.
