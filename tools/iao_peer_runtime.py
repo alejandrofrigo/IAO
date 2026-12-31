@@ -111,6 +111,62 @@ def preflight(
     }
 
 
+def initialize_local_genesis(state_dir: str | Path) -> dict[str, Any]:
+    """Initialize signed local Genesis Solo state without opening a network."""
+    from omega.genesis_mesh import initialize_genesis
+    state = Path(state_dir).expanduser()
+    return initialize_genesis(state, identity_key_path=state / "federation-node-ed25519.key")
+
+
+def configure_runtime_consents(environ, *, basic_consent, replication_consent=False, memory_sync_consent=False, storage_quota_bytes=0):
+    """BASIC membership never implies replication, memory sync or shard storage."""
+    if isinstance(storage_quota_bytes, bool) or not isinstance(storage_quota_bytes, int):
+        raise ValueError("STORAGE_QUOTA_MUST_BE_INTEGER")
+    if not 0 <= storage_quota_bytes <= (1 << 40):
+        raise ValueError("STORAGE_QUOTA_OUT_OF_RANGE")
+    if replication_consent and not basic_consent:
+        raise ValueError("REPLICATION_REQUIRES_BASIC_CONSENT")
+    if memory_sync_consent and not replication_consent:
+        raise ValueError("MEMORY_SYNC_REQUIRES_REPLICATION_CONSENT")
+    if storage_quota_bytes and not replication_consent:
+        raise ValueError("STORAGE_QUOTA_REQUIRES_REPLICATION_CONSENT")
+    environ["IAO_LIBP2P_FEDERATION_CONSENT"] = "true" if basic_consent else "false"
+    environ["IAO_LIBP2P_AUTO_ADMIT_BASIC"] = "true" if basic_consent else "false"
+    environ["IAO_LIBP2P_CONSENT"] = "true" if replication_consent else "false"
+    environ["IAO_FEDERATED_MEMORY_SYNC"] = "true" if memory_sync_consent else "false"
+    environ["IAO_EDGE_ADMISSION_ENABLED"] = "true" if storage_quota_bytes else "false"
+    environ["IAO_EDGE_REPLICATION_ENABLED"] = "true" if storage_quota_bytes else "false"
+    environ["IAO_EDGE_STORAGE_OFFER_BYTES"] = str(storage_quota_bytes)
+    if storage_quota_bytes:
+        environ["IAO_EDGE_STORAGE_QUOTA_BYTES"] = str(storage_quota_bytes)
+    return {"basic_consent": basic_consent, "replication_consent": replication_consent,
+            "memory_sync_consent": memory_sync_consent, "storage_quota_bytes": storage_quota_bytes}
+
+
+def configure_bootstrap_peers(environ, peer_addresses):
+    """Store operator-supplied, replaceable first-contact routes only.
+
+    A route is not an identity assertion, membership grant, or consent. The
+    libp2p handshake still authenticates the PeerID embedded in each address.
+    """
+    from omega.libp2p_discovery import _validate_bootstrap
+
+    if not isinstance(peer_addresses, (list, tuple)):
+        raise ValueError("BOOTSTRAP_PEERS_MUST_BE_A_LIST")
+    if len(peer_addresses) > 8:
+        raise ValueError("TOO_MANY_BOOTSTRAP_PEERS")
+    if not peer_addresses:
+        return []
+    if any(not isinstance(address, str) for address in peer_addresses):
+        raise ValueError("BOOTSTRAP_MULTIADDR_INVALID")
+    validated = _validate_bootstrap(list(peer_addresses))
+    unique_requested = list(dict.fromkeys(peer_addresses))
+    if len(validated) != len(unique_requested):
+        raise ValueError("BOOTSTRAP_MULTIADDR_INVALID")
+    environ["IAO_LIBP2P_BOOTSTRAP_PEERS"] = json.dumps(validated, separators=(",", ":"))
+    return validated
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -126,14 +182,55 @@ def main() -> int:
         default=int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", "4002")),
     )
     parser.add_argument(
+        "--genesis-only", action="store_true",
+        help="create or verify local Genesis Solo state without network access",
+    )
+    parser.add_argument(
         "--run", action="store_true",
         help="start the persistent peer after a successful local preflight",
+    )
+    parser.add_argument(
+        "--replication-consent", action="store_true",
+        help="explicitly enable bilateral encrypted federation replication",
+    )
+    parser.add_argument(
+        "--memory-sync-consent", action="store_true",
+        help="separately authorize federated memory-event synchronization",
+    )
+    parser.add_argument(
+        "--storage-quota-bytes", type=int, default=0,
+        help="separately authorize local shard storage up to this byte quota",
     )
     parser.add_argument(
         "--consent", action="store_true",
         help="explicitly opt this local operator into base bilateral federation admission",
     )
+    parser.add_argument(
+        "--bootstrap-peer", action="append", default=[], metavar="MULTIADDR",
+        help="optional operator-supplied libp2p first-contact route; repeat for alternatives",
+    )
     args = parser.parse_args()
+    if args.bootstrap_peer:
+        try:
+            configure_bootstrap_peers(os.environ, args.bootstrap_peer)
+        except ValueError as error:
+            parser.error(str(error))
+    if args.genesis_only and args.run:
+        parser.error("--genesis-only cannot be combined with --run")
+    if args.genesis_only and (args.replication_consent or args.memory_sync_consent or args.storage_quota_bytes):
+        parser.error("--genesis-only cannot be combined with network capability consent")
+    if args.replication_consent and not args.consent:
+        parser.error("--replication-consent requires --consent")
+    if args.memory_sync_consent and not args.replication_consent:
+        parser.error("--memory-sync-consent requires --replication-consent")
+    if args.storage_quota_bytes and not args.replication_consent:
+        parser.error("--storage-quota-bytes requires --replication-consent")
+    if not 0 <= args.storage_quota_bytes <= (1 << 40):
+        parser.error("--storage-quota-bytes must be between 0 and 1099511627776")
+    if args.genesis_only:
+        record = initialize_local_genesis(args.state_dir)
+        print(json.dumps({"schema": "IAOGPT_GENESIS_SOLO_STARTUP_V1", "status": "AUTONOMOUS_READY", "peer_count": 0, "network_started": False, "genesis_id": record["genesis_id"], "identity_fingerprint": record["body"]["identity_fingerprint"]}, sort_keys=True, indent=2))
+        return 0
     if args.run and not args.consent:
         parser.error("--run requires --consent; no remote peer is enrolled unilaterally")
     report = preflight(args.state_dir, args.port, args.websocket_port)
@@ -146,11 +243,14 @@ def main() -> int:
     os.environ["OMEGA_STATE_DIR"] = os.environ["IAO_STATE_DIR"]
     os.environ["IAO_LIBP2P_PORT"] = str(args.port)
     os.environ["IAO_LIBP2P_WEBSOCKET_PORT"] = str(args.websocket_port)
-    # --consent authorizes only message-level BASIC membership. Keep all
-    # optional/privileged scopes disabled unless separately configured.
-    os.environ["IAO_LIBP2P_FEDERATION_CONSENT"] = "true"
-    os.environ["IAO_LIBP2P_AUTO_ADMIT_BASIC"] = "true"
-    os.environ["IAO_LIBP2P_CONSENT"] = "false"
+    # BASIC, encrypted replication, memory sync and shard storage are
+    # separate local opt-ins; no privileged scope is inferred from --consent.
+    configure_runtime_consents(
+        os.environ, basic_consent=args.consent,
+        replication_consent=args.replication_consent,
+        memory_sync_consent=args.memory_sync_consent,
+        storage_quota_bytes=args.storage_quota_bytes,
+    )
     sys.path.insert(0, str(ROOT / "tools"))
     from iao_libp2p_federation_node import main as run_peer
     return run_peer()

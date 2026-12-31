@@ -1,9 +1,9 @@
 from omega.libp2p_discovery import DEFAULT_BOOTSTRAP, is_default_bootstrap_peer, bootstrap_fallback_addresses
 
 
-def test_default_bootstrap_peers_are_first_contact_only():
-    for address in DEFAULT_BOOTSTRAP:
-        assert is_default_bootstrap_peer(address.rsplit("/p2p/", 1)[1])
+def test_no_default_bootstrap_peer_is_bundled():
+    assert DEFAULT_BOOTSTRAP == ()
+    assert not is_default_bootstrap_peer("QmPreviouslyBundledPeer")
 
 
 def test_independent_peer_is_eligible_for_restart_recovery():

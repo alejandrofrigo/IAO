@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
+from omega.genesis_mesh import initialize_genesis  # noqa: E402
 from omega.operator_control_identity import (  # noqa: E402
     load_or_create_operator_control_key, operator_control_identity,
 )
@@ -196,7 +197,7 @@ PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().low
 REMOTE_TASK_EXECUTION_OPT_IN = os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "").strip().lower() in {"1", "true", "yes", "on"}
 
 def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
-    """Merge operator-supplied bootstrap peers with public defaults safely.
+    """Read only operator-supplied bootstrap peers; no peer addresses are bundled.
 
     IAO_LIBP2P_BOOTSTRAP_PEERS is a JSON array of libp2p multiaddrs. Entries
     are bounded and syntax-screened by the shared discovery validator; invalid
@@ -365,6 +366,8 @@ async def _run():
         identity_path, create_identity_from_seed, load_identity, save_identity,
     )
     app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
+    # Signed Genesis Solo state is durable before host listening/discovery.
+    initialize_genesis(state_root, identity_key_path=state_root / "federation-node-ed25519.key")
     operator_control_key = None
     local_operator_control_identity = None
     operator_control_key_error = None

@@ -271,6 +271,59 @@
       return card.peerId;
     }
 
+    async signInvitation(kind, to, description, replyTo = null) {
+      const now = Date.now();
+      const body = {
+        protocol: "iaogpt-offline-invitation-v2", kind,
+        from: this.peerId, to, issuedAt: now,
+        expiresAt: now + 10 * 60 * 1000,
+        nonce: bytesToB64(crypto.getRandomValues(new Uint8Array(24))),
+        replyTo, description
+      };
+      const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      const signature = await crypto.subtle.sign(
+        "Ed25519", this.identity.privateKey,
+        encoder.encode("IAOGPT_OFFLINE_INVITATION_V2\\n" + canonical(body))
+      );
+      return { version: 2, body, publicKey, signature: bytesToB64(signature) };
+    }
+
+    async verifyInvitation(envelope, expectedKind, expectedPeerId, expectedReplyTo = undefined) {
+      const body = envelope?.body;
+      const now = Date.now();
+      if (!envelope || envelope.version !== 2 || !body ||
+          body.protocol !== "iaogpt-offline-invitation-v2" || body.kind !== expectedKind ||
+          body.to !== this.peerId || body.from !== expectedPeerId ||
+          typeof body.nonce !== "string" || body.nonce.length < 24 ||
+          !Number.isSafeInteger(body.issuedAt) || !Number.isSafeInteger(body.expiresAt) ||
+          body.issuedAt > now + 30000 || body.expiresAt <= now ||
+          body.expiresAt <= body.issuedAt || body.expiresAt - body.issuedAt > 10 * 60 * 1000 ||
+          (expectedReplyTo !== undefined && body.replyTo !== expectedReplyTo) ||
+          (expectedReplyTo === undefined && body.replyTo !== null) ||
+          !body.description || body.description.type !== expectedKind) {
+        throw new Error("OFFLINE_INVITATION_INVALID_OR_EXPIRED");
+      }
+      const keyBytes = b64ToBytes(envelope.publicKey || "");
+      if (await digest(keyBytes) !== body.from) throw new Error("OFFLINE_INVITATION_IDENTITY_MISMATCH");
+      const key = await crypto.subtle.importKey("raw", keyBytes, { name: "Ed25519" }, false, ["verify"]);
+      const valid = await crypto.subtle.verify(
+        "Ed25519", key, b64ToBytes(envelope.signature || ""),
+        encoder.encode("IAOGPT_OFFLINE_INVITATION_V2\\n" + canonical(body))
+      );
+      if (!valid) throw new Error("OFFLINE_INVITATION_SIGNATURE_INVALID");
+      await this.claimInvitationNonce(body.nonce, body.from, body.kind);
+      return body;
+    }
+
+    async claimInvitationNonce(nonce, peerId, kind) {
+      return this.storeRequest(SEEN, "add", {
+        id: "offline-invitation:" + nonce, peerId, kind, receivedAt: Date.now()
+      }).catch(error => {
+        if (error?.name === "ConstraintError") throw new Error("OFFLINE_INVITATION_REPLAY");
+        throw error;
+      });
+    }
+
     async createOfflineOffer(peerCard) {
       const peerId = await this.validatePeerCard(peerCard);
       if (this.peers.has(peerId)) throw new Error("PEER_ALREADY_EXISTS");
@@ -278,29 +331,33 @@
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       await this.waitForIceGathering(pc);
-      return { version: 1, from: await this.createPeerCard(), to: peerId, description: pc.localDescription };
+      const invitation = await this.signInvitation("offer", peerId, pc.localDescription);
+      this.pendingInvitations ||= new Map();
+      this.pendingInvitations.set(peerId, invitation.body.nonce);
+      return invitation;
     }
 
     async acceptOfflineOffer(invitation) {
-      if (!invitation || invitation.version !== 1 || !invitation.from || invitation.to !== this.peerId ||
-          !invitation.description || invitation.description.type !== "offer") throw new Error("INVALID_OFFLINE_OFFER");
-      const peerId = await this.validatePeerCard(invitation.from);
+      const peerId = invitation?.body?.from;
+      const body = await this.verifyInvitation(invitation, "offer", peerId);
       if (this.peers.has(peerId)) throw new Error("PEER_ALREADY_EXISTS");
       const pc = this.createPeer(peerId, false);
-      await pc.setRemoteDescription(invitation.description);
+      await pc.setRemoteDescription(body.description);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       await this.waitForIceGathering(pc);
-      return { version: 1, from: await this.createPeerCard(), to: peerId, description: pc.localDescription };
+      return this.signInvitation("answer", peerId, pc.localDescription, body.nonce);
     }
 
     async acceptOfflineAnswer(answer) {
-      if (!answer || answer.version !== 1 || !answer.from || answer.to !== this.peerId ||
-          !answer.description || answer.description.type !== "answer") throw new Error("INVALID_OFFLINE_ANSWER");
-      const peerId = await this.validatePeerCard(answer.from);
+      const peerId = answer?.body?.from;
+      const expectedNonce = this.pendingInvitations?.get(peerId);
+      if (!expectedNonce) throw new Error("OFFLINE_OFFER_NOT_PENDING");
+      const body = await this.verifyInvitation(answer, "answer", peerId, expectedNonce);
       const pc = this.peers.get(peerId);
       if (!pc || pc.signalingState !== "have-local-offer") throw new Error("OFFLINE_OFFER_NOT_PENDING");
-      await pc.setRemoteDescription(answer.description);
+      await pc.setRemoteDescription(body.description);
+      this.pendingInvitations.delete(peerId);
       return { peerId, state: "OFFLINE_ANSWER_APPLIED" };
     }
 

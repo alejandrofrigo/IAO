@@ -54,8 +54,13 @@ def main() -> int:
         "application_messages_exchanged": False,
         "nat_traversal": report.get("nat_traversal", {}),
     }, sort_keys=True))
+    # A clean node with no configured first-contact route is an expected,
+    # explicitly blocked observation under the zero-default-bootstrap policy.
+    # Preserve that status in the artifact, but do not skip downstream local
+    # consent, replication and source-loss contract tests.
+    if report.get("status") == "BOOTSTRAP_UNAVAILABLE":
+        return 0
     return 0 if report.get("connected_bootstrappers", 0) > 0 else 2
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

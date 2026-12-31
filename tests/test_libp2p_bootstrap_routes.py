@@ -1,19 +1,18 @@
-from omega.libp2p_discovery import DEFAULT_BOOTSTRAP, MAX_BOOTSTRAP
+from omega.libp2p_discovery import DEFAULT_BOOTSTRAP
 
 
-def test_public_first_contact_routes_are_regionally_diverse():
-    assert 2 <= len(DEFAULT_BOOTSTRAP) <= MAX_BOOTSTRAP
-    hosts = {address.split("/")[2] for address in DEFAULT_BOOTSTRAP if address.startswith("/dnsaddr/")}
-    peer_ids = {address.rsplit("/p2p/", 1)[1] for address in DEFAULT_BOOTSTRAP if "/p2p/" in address}
-    assert len(hosts) >= 4
-    assert len(peer_ids) == len(DEFAULT_BOOTSTRAP)
-    assert all("bootstrap.libp2p.io" in host for host in hosts)
+def test_no_peer_or_bootstrap_address_is_preconfigured():
+    assert DEFAULT_BOOTSTRAP == ()
+    from omega.libp2p_discovery import _validate_bootstrap
+    assert _validate_bootstrap(None) == []
+    assert _validate_bootstrap([]) == []
 
 
-def test_bootstrap_routes_are_not_membership_authorities():
-    from omega.libp2p_discovery import is_default_bootstrap_peer
-    for address in DEFAULT_BOOTSTRAP:
-        assert is_default_bootstrap_peer(address.rsplit("/p2p/", 1)[1]) is True
+def test_operator_supplied_first_contact_route_is_optional_and_not_authority():
+    from omega.libp2p_discovery import _validate_bootstrap, is_default_bootstrap_peer
+    supplied = "/ip4/192.0.2.10/tcp/4001/p2p/QmOptionalOperatorPeer"
+    assert _validate_bootstrap([supplied]) == [supplied]
+    assert not is_default_bootstrap_peer("QmOptionalOperatorPeer")
 
 
 def test_default_p2p_state_dir_is_user_owned_and_platform_neutral(monkeypatch, tmp_path):

@@ -43,9 +43,11 @@ def test_standalone_runtime_automatically_joins_with_least_privilege():
 
 def test_peer_launcher_consent_is_basic_only_and_never_enables_privileged_scopes():
     launcher = (ROOT / "tools/iao_peer_runtime.py").read_text(encoding="utf-8")
-    assert 'os.environ["IAO_LIBP2P_FEDERATION_CONSENT"] = "true"' in launcher
-    assert 'os.environ["IAO_LIBP2P_AUTO_ADMIT_BASIC"] = "true"' in launcher
-    assert 'os.environ["IAO_LIBP2P_CONSENT"] = "false"' in launcher
+    assert "def configure_runtime_consents(" in launcher
+    assert 'environ["IAO_LIBP2P_CONSENT"] = "true" if replication_consent else "false"' in launcher
+    assert '"--replication-consent"' in launcher
+    assert '"--memory-sync-consent"' in launcher
+    assert '"--storage-quota-bytes"' in launcher
 
 
 def test_production_peer_enables_replication_without_auto_offering_storage():
@@ -75,3 +77,24 @@ def test_ephemeral_ci_runner_is_never_claimed_as_a_persistent_federation_peer():
     assert "Execute standalone/local mode when SSH is not configured" not in workflow
     assert "tools/deploy_persistent_onion.py --mode standalone-or-local" not in workflow
 
+
+
+def test_genesis_solo_is_wired_into_peer_daemon_before_network_start():
+    daemon = (ROOT / "tools/iao_libp2p_federation_node.py").read_text(encoding="utf-8")
+    launcher = (ROOT / "tools/iao_peer_runtime.py").read_text(encoding="utf-8")
+    assert "initialize_genesis(" in daemon
+    assert "identity_key_path=state_root /" in daemon
+    assert '"--genesis-only"' in launcher
+    assert "network_started" in launcher
+
+
+def test_clean_install_has_no_preconfigured_bootstrap_peer_ids():
+    discovery = (ROOT / "omega/libp2p_discovery.py").read_text(encoding="utf-8")
+    assert "DEFAULT_BOOTSTRAP: tuple[str, ...] = ()" in discovery
+    assert "bootstrap.libp2p.io/p2p/" not in discovery
+
+
+def test_first_contact_launcher_defaults_to_basic_membership_only():
+    launcher = (ROOT / "tools/start_iaogpt_mesh.py").read_text(encoding="utf-8")
+    assert 'target.setdefault("IAO_LIBP2P_FEDERATION_CONSENT", "1")' in launcher
+    assert 'target.setdefault("IAO_LIBP2P_CONSENT", "0")' in launcher

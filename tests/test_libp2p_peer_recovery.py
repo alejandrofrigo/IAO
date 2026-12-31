@@ -59,18 +59,20 @@ def test_independent_peer_registry_only_restores_verified_consented_peers(tmp_pa
     assert registry.load_verified(now=2001) == []
 
 
-def test_independent_peer_registry_rejects_unbound_or_bootstrap_records(tmp_path):
+def test_independent_peer_registry_rejects_unbound_addresses_without_reserved_peer_ids(tmp_path):
     import pytest
-    from omega.libp2p_discovery import DEFAULT_BOOTSTRAP
+    from omega.libp2p_discovery import DEFAULT_BOOTSTRAP, is_default_bootstrap_peer
     from omega.persistent_independent_peers import PersistentIndependentPeerRegistry
 
+    assert DEFAULT_BOOTSTRAP == ()
+    peer_id = "Qm" + "a" * 44
+    assert not is_default_bootstrap_peer(peer_id)
     registry = PersistentIndependentPeerRegistry(tmp_path / "independent-peers.json")
-    bootstrap_id = DEFAULT_BOOTSTRAP[0].rsplit("/p2p/", 1)[1]
     with pytest.raises(ValueError, match="INDEPENDENT_PEER_RECORD_INVALID"):
         registry.remember_verified(
-            peer_id=bootstrap_id,
-            multiaddrs=[DEFAULT_BOOTSTRAP[0]],
-            application_node_id="bootstrap",
+            peer_id=peer_id,
+            multiaddrs=["/ip4/192.0.2.10/tcp/4001/p2p/" + "Qm" + "b" * 44],
+            application_node_id="unbound",
             application_public_key="cd" * 32,
             capabilities=[],
             lease_expires_at=2000,
