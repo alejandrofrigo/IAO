@@ -1411,3 +1411,23 @@ Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, ins
 2. Inspect pinned `libp2p/kad_dht/common.py` for the exact subnet-cap default and the remaining GossipSub score implementation/gate call paths. Verify whether all penalty hooks are invoked by the wrapper's event paths.
 3. Map IAOGPT's actual P2P threat model and add test-only score-contract/adversarial tests before proposing any production score parameters. Do not invent weights or thresholds; test shared-IP/NAT false positives and temporary network failures.
 4. Preserve main, existing scheduled workflows, and current v1.1 protocol defaults. No runtime changes or merges made.
+
+
+## Research correction — effective DHT diversity and WebRTC-Direct interop — 2026-12-31T16:31Z
+
+### Exact pinned-source correction
+- Inspected `libp2p/kad_dht/common.py` at py-libp2p `v0.8.3`: blob `a1b75a7e3527d797a60e0fbd8efbc1d0d59596cc`; `MAX_PEERS_PER_SUBNET = 2`.
+- `KadDHT` passes its default `max_peers_per_subnet=None` to `RoutingTable`, which resolves None to that constant. Therefore the per-bucket limit of two peers per globally routable IPv4 /24 or IPv6 /48 is active by default. Private, CGNAT, link-local, documentation, DNS-named and relayed addresses are exempt. The separate table-wide cap defaults to 0/disabled. This corrects the earlier overly broad note that subnet diversity might be wholly inactive.
+- Upstream v0.8.3 release notes document js-libp2p WebRTC-Direct interoperability tests in both v1 and v2 directions; the optional HTTP `POST /sdp` harness remains a py↔py-only experimental path. Do not conflate that harness with spec-path WebRTC-Direct or claim IAOGPT's own browser federation is proven. Sources: https://py-libp2p.readthedocs.io/en/stable/release_notes.html
+- The same release notes document GossipSub v1.3 extensions and cross-implementation tests, but IAOGPT's wrapper still advertises only v1.1. Existing score-default finding remains: weights P1-P7 zero and gate thresholds negative infinity unless explicit ScoreParams are supplied.
+
+### Research artifact updated
+- Appended section 10 to `docs/federation/GENESIS_MESH_RESEARCH_DECISIONS.md` to correct subnet-diversity and WebRTC maturity descriptions.
+- PR #479 exact head: `46bb3099d60e015ed47db224f3bbb24e84752a77`; document blob `3ffdcd606fa6194d6f9ec2bc6f52ee04aa282868`; 234 lines. PR remains open/draft/unmerged, based on main SHA `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+- New exact-head validation runs have started; all were pending/queued/in progress at this checkpoint: self-review [52995489951](https://github.com/alejandrofrigo/IAO/actions/runs/52995489951), Pages [52995490056](https://github.com/alejandrofrigo/IAO/actions/runs/52995490056), quality [52995489851](https://github.com/alejandrofrigo/IAO/actions/runs/52995489851), IAO CI [52995490038](https://github.com/alejandrofrigo/IAO/actions/runs/52995490038), portable peer [52995489976](https://github.com/alejandrofrigo/IAO/actions/runs/52995489976), execution node [52995489904](https://github.com/alejandrofrigo/IAO/actions/runs/52995489904), container [52995489972](https://github.com/alejandrofrigo/IAO/actions/runs/52995489972), mobile browser [52995489832](https://github.com/alejandrofrigo/IAO/actions/runs/52995489832), persistent onion [52995489792](https://github.com/alejandrofrigo/IAO/actions/runs/52995489792). Poll these exact-head runs; do not reuse older commit results.
+
+### Next exact action
+1. Poll all nine runs for PR #479 head `46bb3099d60e015ed47db224f3bbb24e84752a77`; inspect any failure before claiming validation.
+2. Audit score-hook call paths and exact subnet-cap behavior in deterministic tests; then propose test-only GossipSub ScoreParams cases for malicious behavior, shared-NAT fairness and transient network faults.
+3. Inspect IAOGPT's actual browser transport path against the upstream WebRTC-Direct v1/v2 matrix; preserve current transport defaults until its own cross-runtime test passes.
+4. Keep PR #479 draft and main untouched. No runtime changes, merges or schedule changes made.
