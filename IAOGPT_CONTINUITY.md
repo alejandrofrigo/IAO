@@ -1455,3 +1455,27 @@ Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, ins
 
 ### Next exact action
 Poll all exact-head PR #480 runs and inspect any failed jobs/logs. Poll the fresh PR #479 documentation checks. Fix only verified test/implementation defects; keep both PRs draft, preserve main and all scheduled workflows. Do not configure production ScoreParams until adversarial/shared-NAT and honest-network measurements justify values.
+
+
+## GossipSub scoring tests — dependency-isolated execution verified — 2026-12-31T17:23Z
+
+### PR #480 exact-head update
+- Latest test PR head: `c172713011bd9dcb189b0168115497cc3ce20d26`; PR #480 remains draft/open/unmerged and based on main `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+- The first attempt at head `06a64b682a6611e6f5956a1b3acc19de8634ef43` failed because the general dev CI does not install optional `.[p2p]`; pytest could not import libp2p. This was a test-environment integration failure, not a failed scoring assertion.
+- Corrected the test module to use pytest.importorskip for the optional py-libp2p package and added `.github/workflows/gossipsub-scoring-contract.yml`, which explicitly installs `.[dev,p2p]` and runs the scoring tests.
+- Final exact-head dedicated workflow [53007239783](https://github.com/alejandrofrigo/IAO/actions/runs/53007239783) completed success. Its job [164127896839](https://github.com/alejandrofrigo/IAO/actions/runs/53007239783/job/164127896839) installed `libp2p==0.8.3`, passed `pip check`, Ruff, py_compile, and all six tests: `6 passed in 0.57s`.
+- Exact-head PR #480 other completed-success workflows: persistent worker contract `53007239777`, portable peer package `53007239827`, Pages `53007239833`, mobile browser `53007239880`, persistent onion controller `53007239808`, autonomous self-review `53007239784`. Persistent onion image publication and deployment fallback were skipped; do not report a production deployment.
+- Still pending/in progress at checkpoint: IAO CI `53007239884` (pending/no jobs reported), quality `53007239814` (in progress), container qualification `53007239837` (in progress), execution node `53007239792` (in progress).
+
+### PR #479 research update
+- PR #479 remains draft/open/unmerged, exact head `8e03056a4de3b9d2e01100affc04724b7872b4c0`, base main unchanged.
+- Research document fetched back and verified at blob `12dd47f881e386ca983d6bb26fd95c449c3e08cc`, 280 lines; sections 11 and 12 record the event call paths and single-topic gate asymmetry.
+- Fresh checks: mobile browser `53007147690` and quality `53007147677` completed success; IAO CI `53007147660` and container qualification `53007147800` remained in progress.
+
+### Current repository invariants
+- `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+- No merges, no runtime scoring parameter changes, no protocol-version change, no schedule changes, and no paid/hosted service changes.
+- Both PRs remain draft. Synthetic test parameters are fixtures only; they do not define production reputation or membership policy.
+
+### Next exact action
+Poll exact-head PR #480 IAO CI, quality, container and execution-node runs; poll PR #479 IAO CI/container. Inspect failures by job logs. Keep both PRs draft and main unchanged. Do not configure production peer-score weights until the single-topic gate asymmetry is fixed and honest shared-NAT plus adversarial tests support safe values.
