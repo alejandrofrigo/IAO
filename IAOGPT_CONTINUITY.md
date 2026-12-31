@@ -933,3 +933,30 @@ Refresh PR #475 exact-head runs. If any fail, inspect failed job logs and fix on
 
 ### First unfinished action
 Inspect the failed jobs and logs for PR #475 at its exact head, starting with browser federation A/B and the two peer-side diagnostics. Determine the concrete reason the control stream does not reach/complete the registered handler, and separately identify the causes of CI/container/mobile failures. Apply only evidence-backed fixes on the isolated browser transport branch, rerun exact-head validation and the existing cross-runner peer test. Keep all drafts unmerged and preserve main workflows. Once authenticated signed application exchange passes, continue to independently verify persistence across restart, replication receipts, and recovery after source loss. Do not promote discovery or transport authentication into federation membership.
+
+
+## Resume investigation — 2026-12-31 (PR #475 exact failure causes)
+
+### Fresh evidence from exact-head PR #475 run 52924853932
+- Browser A/B on one runner passed: job 163853394803, log reports `IAOGPT_BROWSER_AB_E2E_PASS`. This is same-runner browser test evidence only.
+- The public relay candidate probe failed before network dialing: job 163853394896, error `BROWSER_LIBP2P_BOOTSTRAP_EXPIRED_OR_UNVERIFIED`.
+- Inspected `web/libp2p-browser-bootstrap.json` on branch `debug/libp2p-handler-invocation-20261231`: source run `52637484872`, observed at `2026-12-29T23:33:51Z`, expiry `2026-12-30T23:33:51Z`. Its two candidate observations are stale. Do not extend expiry or relabel stale observations as fresh.
+- The cross-runner verifier job 163853669101 downloaded zero peer artifacts because `independent-peer` depends on the failed relay-candidate-probe; it reported `expectedPeerSummaries:2, observedPeerSummaries:0`. This verifier failure is downstream, not an independent peer-stream diagnosis.
+- Current main scheduled discovery run [52938791235](https://github.com/alejandrofrigo/IAO/actions/runs/52938791235) completed successfully as a workflow, but its job log reports `BOOTSTRAP_UNAVAILABLE`, `routing_peers_discovered:0`, `authenticated_connections:0`, `relay_candidates_known:0`, and `relay_reservations_succeeded_this_cycle:0`. Its fresh report hash is `9bd06856a2244a16f9ce75fd6cb0fc00801d24d107c5abf542271f6d1b349d61`. A green workflow here means evidence generation and contract checks ran, not successful public peer discovery.
+- Therefore, the immediate blocker in this latest PR run is stale candidate input plus absence of fresh public relay candidates. The older stream-reset diagnostic remains unresolved, but this run did not reach it and cannot be cited as a fresh reproduction of the stream reset.
+
+### Other exact-head failures inspected
+- Python 3.12 and 3.13 jobs [52924853893](https://github.com/alejandrofrigo/IAO/actions/runs/52924853893): 1,749 passed, 9 skipped, 2 failed. Both are stale source-shape assertions:
+  - `test_browser_libp2p_runtime_uses_native_webtransport_without_granting_membership` expects two handlers with the old inline destructuring form; diagnostic PR #475 changed the first handler to `async (handlerContext = {})` intentionally to record context before dereferencing. The second binary handler still uses destructuring.
+  - `test_nostr_identity_hello_does_not_accredit_membership_without_data_channel` expects the old conditional string, but current source includes a new `LIBP2P_PEER_AUTHENTICATED` branch before the existing WebRTC/identity distinction.
+  These are test-contract updates to reconcile with the current implementation, not proof that the runtime behavior itself passed.
+- Container qualification [52924853807](https://github.com/alejandrofrigo/IAO/actions/runs/52924853807): Docker build passed; API contract test failed on the same two assertions above.
+- Mobile browser integration [52924853989](https://github.com/alejandrofrigo/IAO/actions/runs/52924853989): four tests passed, one failed: `test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding`. Identity and signed consent were present, but the final independent read returned no `invitation-state` record; the test also observed resource 404 console errors. This is a separate persistence/state-path issue and needs focused reproduction before editing.
+- Quality gate [52924853912](https://github.com/alejandrofrigo/IAO/actions/runs/52924853912) and persistent worker contract [52924853878](https://github.com/alejandrofrigo/IAO/actions/runs/52924853878) passed.
+
+### Next execution — do not bypass evidence freshness
+1. Fix the source-shape tests to assert the diagnostic handler form and the current three-way authentication status semantics, while preserving the rule that Nostr identity alone is not application authentication.
+2. Investigate the missing mobile `invitation-state` persistence with a focused test that captures IndexedDB writes and reads after the New Chat action; retain signed consent and fail-closed behavior.
+3. Repair the candidate supply path: do not keep stale bootstrap peers in the browser manifest, and do not fabricate candidate freshness. The current main discovery report has no fresh public candidates. Either obtain a genuinely fresh, reachable, authenticated relay observation through a successful live discovery/probe, or decouple the cross-runner direct WebRTC application test from the optional Circuit Relay candidate probe while clearly reporting which transport was exercised. A relay must remain optional and non-authoritative.
+4. Only after real peers exchange signed application messages should the stream handler diagnosis be revisited with a run that actually reaches the libp2p control handler. Then verify replicated state and recovery separately.
+5. Keep PR #475 and all other drafts unmerged; preserve mainline scheduled workflows. No mainline code change or deployment claim was made during this investigation.
