@@ -139,16 +139,20 @@ class OmegaService:
         payload["correlation_id"] = cid
         return status, payload
 
-    def _auth(self, headers: dict[str, str]) -> Principal:
+    def _auth(
+        self, headers: dict[str, str], *, allow_unbound_operator_session: bool = False,
+    ) -> Principal:
         h = headers.get("authorization", "")
         p = verify_token(self.token_key, h[7:], self.clock()) if h.startswith("Bearer ") else None
         if p is None:
             self.store.audit("anonymous", "AUTH", "request", decision="DENY", reason="AUTHENTICATION_REQUIRED")
             raise ApiError(401, "AUTHENTICATION_REQUIRED")
         if p.subject.startswith("operator:"):
+            if self.operator_identity_authority is None:
+                raise ApiError(401, "OPERATOR_SESSION_REVOKED")
             if (
-                self.operator_identity_authority is None
-                or not self.operator_identity_authority.verify_authenticated_session(
+                not allow_unbound_operator_session
+                and not self.operator_identity_authority.verify_authenticated_session(
                     p.subject, h[7:],
                 )
             ):
@@ -767,7 +771,16 @@ class OmegaService:
             )
             return 200, result
 
-        pr = self._auth(headers)
+        allow_unbound_operator_session = (
+            (method == "GET" and p == "/v1/operator/session/status")
+            or (method == "POST" and p in {
+                "/v1/operator/session/challenge",
+                "/v1/operator/session/bind",
+            })
+        )
+        pr = self._auth(
+            headers, allow_unbound_operator_session=allow_unbound_operator_session,
+        )
         if method == "POST" and p == "/v1/device/challenge":
             if self.device_authority is None:
                 raise ApiError(503, "DEVICE_AUTHORITY_UNAVAILABLE")
