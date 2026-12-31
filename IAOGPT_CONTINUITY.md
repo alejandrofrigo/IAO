@@ -993,3 +993,22 @@ On the isolated PR #475 branch, update the browser libp2p source-shape test to v
 
 ### First next action
 Refresh PR #475 checks for head `25d15656e26cd9368eb43472afd056b8edbc88ea`. If workflows have not started, inspect the PR's current check state and initiate only the existing branch validation workflow if a supported GitHub action is available. Then reproduce the mobile missing-`invitation-state` failure with transaction-level instrumentation. Keep the stale-candidate rejection intact and preserve mainline scheduled workflows.
+
+
+## Resume execution — 2026-12-31 (fresh PR checks)
+
+- Re-read this file from `ops/iaogpt-continuity`; prior blob was `e72d5d2d3a5dcc6e4e910f7335d8e8af0a374a46`. Reconciled PR #475, PR #474, and exact-head workflow runs.
+- PR #475 remains open, draft, unmerged, head `25d15656e26cd9368eb43472afd056b8edbc88ea`; the PR merge ref is `09388e3b4d40c71a285dd20a5a77ce6c1225dc64`.
+- New exact-head validation runs have started:
+  - [IAO quality gate 52977100330](https://github.com/alejandrofrigo/IAO/actions/runs/52977100330) — still running at last poll.
+  - [Container build qualification 52977100404](https://github.com/alejandrofrigo/IAO/actions/runs/52977100404) — Docker build and API contract tests still running.
+  - [IAO CI 52977100382](https://github.com/alejandrofrigo/IAO/actions/runs/52977100382) — Python 3.12 and 3.13 still running; do not yet claim the previous source-shape failures are fixed.
+  - [Browser federation A/B E2E 52977100384](https://github.com/alejandrofrigo/IAO/actions/runs/52977100384) — model inference passed; Chromium A/B was still running at last poll; persistent worker contract passed.
+  - [Mobile browser integration 52977100366](https://github.com/alejandrofrigo/IAO/actions/runs/52977100366) — passed, including the previously failing Mobile Chromium identity flow. This is evidence for that workflow's browser identity path, not proof of durable remote federation.
+- Exact log inspection of relay candidate probe job `164026944409` in browser E2E run `52977100384` confirms the same fail-closed blocker: `BROWSER_LIBP2P_BOOTSTRAP_EXPIRED_OR_UNVERIFIED` at `tests/browser-libp2p-webtransport-e2e.mjs:35`. The probe uploaded diagnostic artifact [18334743526](https://github.com/alejandrofrigo/IAO/actions/runs/52977100384/artifacts/18334743526). Since the relay probe failed, `independent-peer` was skipped and `verify-independent-peers` failed downstream. This run does not establish a fresh cross-runner libp2p handler invocation.
+- PR #474 remains open/draft/unmerged at head `9cbb444f255fbb90752a91c6b5f020b46b5621ec`. Its exact-head workflows show CI Python 3.12/3.13 success, quality gate success, container/API contract success, mobile browser success, worker contract success, portable package success, self-review success, and Pages build success. The Pages deploy job was skipped; persistent onion image publication and deployment jobs were skipped. These results do not prove persistent deployment or public reachability. PR #474 remains draft.
+- The latest previously inspected main public discovery run still reported zero peers/connections/candidates/reservations. No evidence yet changes that state.
+- No source edits were made in this resume beyond the prior two test-contract commits already recorded. No PR merged; main and its scheduled workflows were left untouched.
+
+### First next action
+Poll the four active PR #475 runs above until terminal and inspect exact failure logs. If Python and container contracts pass, record that narrow test result only. For browser E2E, prioritize obtaining a genuinely fresh, independently verifiable relay candidate or designing a separately labelled direct-WebRTC cross-runner test that does not depend on optional relay bootstrap; never bypass the stale/unverified candidate guard. The mobile persistence issue is provisionally improved by the passing run, but verify the test specifically asserts independent readback of `invitation-state` before closing the issue. Do not merge either draft or claim production/global federation.
