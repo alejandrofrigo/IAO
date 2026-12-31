@@ -109,7 +109,7 @@ def test_replication_database_is_private_after_creation_and_reopen(tmp_path):
     if os.name == "nt":
         pytest.skip("POSIX permission bits are not portable to Windows")
     path = tmp_path / "private" / "replication.sqlite3"
-    journal = ReplicationJournal(path)
+    ReplicationJournal(path)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
     os.chmod(path, 0o644)
