@@ -94,7 +94,10 @@ def test_clean_install_has_no_preconfigured_bootstrap_peer_ids():
     assert "bootstrap.libp2p.io/p2p/" not in discovery
 
 
-def test_first_contact_launcher_defaults_to_basic_membership_only():
+def test_first_contact_launcher_requires_explicit_local_consent():
     launcher = (ROOT / "tools/start_iaogpt_mesh.py").read_text(encoding="utf-8")
-    assert 'target.setdefault("IAO_LIBP2P_FEDERATION_CONSENT", "1")' in launcher
+    assert 'target.setdefault("IAO_LIBP2P_FEDERATION_CONSENT", "0")' in launcher
+    assert 'target.setdefault("IAO_LIBP2P_AUTO_ADMIT_BASIC", "0")' in launcher
     assert 'target.setdefault("IAO_LIBP2P_CONSENT", "0")' in launcher
+    assert 'if not args.genesis_only and not args.consent:' in launcher
+    assert "basic_consent=args.consent" in launcher
