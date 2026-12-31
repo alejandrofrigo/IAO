@@ -740,3 +740,11 @@ Refresh the remaining exact-head PR #472 checks and inspect the native Linux ser
 ### Next exact action
 
 Refresh all 12 check runs for PR #473 exact head `49c14b8788c26a2a3b79f7d20b774815a758fa16`. Inspect concrete failures if any; do not merge #473 until all required checks pass and PR #472 base is integrated. Then continue toward a live first-contact exchange using an operator-consented persistent participant runtime; do not claim global operation from GitHub-hosted ephemeral runners.
+
+
+### Follow-up syntax correction — 2026-12-31T00:18Z
+
+- The first test-contract correction exposed a syntax typo in the rewritten test function name (`auto-offering` used a hyphen). GitHub logs pinpointed it during `compileall` and pytest collection; no product runtime code was implicated.
+- Corrected the function name to valid Python on PR #473. Exact new head: `8e5d553c2160066ffe16d3db174b449bca8908d5`; test file blob: `bf8c7e5e1d6c19d09a3966804428b5c40a32436f`.
+- Three exact-head checks were queued at the first refresh (mobile Chromium, validation, contract); prior attempts on earlier heads remain historical and are not evidence for this head.
+- Next: wait for exact-head checks to settle; inspect any failed job logs before another change. No merge or deployment.
