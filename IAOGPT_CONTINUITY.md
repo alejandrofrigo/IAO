@@ -1964,3 +1964,34 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - PR #488 source file fetched back at blob 88c9c5c8ff29f78e3b178553a87457819a15e20d; Cargo.toml fetched back at blob 75d0494559aa4df9a5216a5a74db6b8a72db64d0. A branch-only update added the new feature branch to the native workflow's push branch filter; resulting latest branch head is 92c1bdd77f6e0b8cdbfc8de6ef9b3aa2d0df7f3a. No native workflow run was created for that head because the native workflow file is not present on the repository default branch; the branch-local workflow change alone cannot establish its own default-branch event eligibility. Do not claim Rust validation.
 - Generic PR #488 push checks on preceding head 628aaeb86f3a322244a1cc327f5982080df2de6b: persistent worker succeeded; CI, quality and container were still running at latest poll; mobile failed. Failure log from run 53021447566 shows pre-existing mobile invitation state issue: identity and signed consent exist, but IndexedDB `invitation-state` is null in `test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding` (tests/browser/test_federation_invitation_mobile.py:316). This is outside the native Mainline change; do not mislabel it as a Rust failure. Exact latest #488 head 92c1bdd77f6e0b8cdbfc8de6ef9b3aa2d0df7f3a still lacks a native Rust test run.
 - Keep PR #488 draft/unmerged. The next technical validation must run the Rust 1.91 native workflow against the exact latest head using an eligible workflow execution path, then inspect the local same-DHT server/client integration before any public-network claim.
+
+
+## Integration update — 2026-12-31T19:15Z — six verified PRs merged; ongoing CI preserved
+
+### Live mainline state
+- Re-read checkpoint from ops/iaogpt-continuity; prior blob 8931be87abbe989dca4e6cf1155e5fee38d00f0b.
+- Live main HEAD after integration: fa7d75879432a84514c899d64e60600d3cba8732.
+- The user explicitly requested integrating/activating IAOGPT components, PRs and processes. Six PRs with completed exact-head checks were marked ready and squash-merged; no deployment or external service provisioning was performed.
+
+### Merged into main (exact PR head checks were completed; skipped publication/deployment jobs remain skipped)
+- PR #478 Genesis Solo and identity symlink-ancestor hardening — head 1c26d144d03a46d21e7cd5b218fb586de9376685; merge commit 04e0c2f4ee978958a041a1c00d667bca7e285b8b; 21 success, 5 skipped.
+- PR #484 operator session association auth gate — head 59d2fcdf8b0d7b27eda39120ce21cd56c2a50091; merge commit 3a77c6e2eb3423ab6c160bcf63b6551e1b61c215; 22 success, 5 skipped.
+- PR #486 private durable replication journal storage — head ef43564eae54ffc265d12da5d1be04e546348dcb; merge commit 6697499ffdcca899569614787d3af8ead9ff782b; 22 success, 5 skipped.
+- PR #476 native DCUtR relay-to-direct loopback test — head f9a1521f2638cd6a060fa9059c603f2895bb9286; merge commit 69582824652a2fd9cf45cdafbdd6d14d59c5d132; 20 success, 3 skipped.
+- PR #477 owner content recovery after replica restart loopback test — head 691805b7568bea97072e30fecb11b2dd7d4bd87c; merge commit 0991046ddea113fdf885a85ece22c8340e6379a9; 26 success, 5 skipped.
+- PR #487 configurable, replaceable first-contact route input and tests — head 24f26ee095e070314bc00627463923fa2d7e5136; merge commit fa7d75879432a84514c899d64e60600d3cba8732; all PR checks completed success (22 checks; deployment/publication intentionally skipped). The associated public discovery artifact still reported zero configured routes and zero peers; merge of the harness input is not public discovery proof.
+- No production release or deploy was triggered. Main push checks after the merges are queued/pending (CI, quality, container, mobile, native P2P/Tor, peer binaries, shared Rust core, accreditation and Pages); these runs are tracked, not cancelled by this work.
+
+### Remaining integration work and blockers
+- PR #480 GossipSub scoring contract: exact-head run has Python 3.12/3.13 success; four previously cancelled checks are being rerun. API contract is queued; validation and mobile are in progress; docker job is still cancelled and cannot yet be retried while its workflow run is active. Do not merge #480 until every required check is complete and successful.
+- PR #485 bounded GossipSub invalid-message scoring gates is stacked on #480. It has 15 successful checks on its head but must be retargeted/revalidated after #480 merges; do not merge out of dependency order.
+- PR #488 self-hosted Mainline address index is stacked on #457 and is not ready. Its Rust 1.91 workflow exposed only cargo-fmt formatting differences (import order and a multiline assertion), not a compile/runtime result. Both formatting issues were corrected in commit 9aacf305761096a0dd25ad6c734ee42f311d7046; exact-head native Rust and other checks are now queued/pending. Must inspect them before merge.
+- Mainline chain #451–#461 remains stacked and is not safe for bulk merge: #451 has a mobile failure plus cancelled checks; #454 has a mobile failure and cancelled checks; #456 is dirty; #457 has mobile failures/cancellations; #460 has mobile failures. #453 has 15/15 success, #459 has 22/22 success, #458 has 14 success plus cancellations, #461 has 16 success plus one cancellation. Their dependency chain must be repaired/rebased and retested as a vertical slice; do not bypass failing mobile or conflict checks.
+- The #487 discovery evidence artifact [18352893110](https://api.github.com/repos/alejandrofrigo/IAO/actions/artifacts/18352893110) still records BOOTSTRAP_UNAVAILABLE / NO_PEER_PATH, zero configured routes, zero bootstrappers, zero routing peers, zero authenticated connections and zero admitted peers. The sovereign-cycle artifact [18353037529](https://api.github.com/repos/alejandrofrigo/IAO/actions/artifacts/18353037529) records SKIPPED_EPHEMERAL_RUNTIME and no durable remote replication or source-loss recovery.
+- No evidence yet of a continuously running public federation, public Mainline reachability, or independent persistent replicas. Do not claim these as activated.
+
+### Next exact actions
+1. Poll main post-merge workflows and the #480 reruns; retry the remaining cancelled docker job once its run is terminal. Merge #480 only if exact-head required checks all pass, then retarget #485 to main and revalidate before merging.
+2. Poll #488 exact head 9aacf305761096a0dd25ad6c734ee42f311d7046; inspect native Rust format/test/Clippy/build, then add the local same-DHT index server/client integration test before treating it as complete.
+3. Repair the Iroh/Mainline dependency chain in order, resolving the real mobile failures and dirty merge bases; only merge a vertical slice after exact-head checks pass.
+4. Keep all existing scheduled workflows running. Do not publish/deploy paid infrastructure or claim global federation without public peer and durable replication evidence.
