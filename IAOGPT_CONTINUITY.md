@@ -873,3 +873,11 @@ Work directly on the browser-first federation path (#445) and its failed live A/
 
 ### Next action
 Inspect the exact libp2p v3.6.2 incoming control-stream lifecycle on PR #471, add the smallest targeted regression/E2E correction for the missing handler invocation or stream reset, and rerun the existing cross-runner browser test. Preserve mainline cycles and keep all discovery/signaling services replaceable.
+
+
+### Exact-head validation refresh — 2026-12-30
+- Quality gate [52880117252](https://github.com/alejandrofrigo/IAO/actions/runs/52880117252): success.
+- Mobile Chromium identity flow [52880117246](https://github.com/alejandrofrigo/IAO/actions/runs/52880117246): success.
+- Python CI [52880117283](https://github.com/alejandrofrigo/IAO/actions/runs/52880117283): still in progress at refresh.
+- Container/API qualification [52880117266](https://github.com/alejandrofrigo/IAO/actions/runs/52880117266): both jobs still in progress at refresh.
+- These passes validate the regression guard and mobile identity flow; they do not prove that the browser P2P application stream now works. Refresh the same runs before reporting final validation.
