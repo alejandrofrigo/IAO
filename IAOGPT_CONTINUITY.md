@@ -1647,3 +1647,11 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Poll PR-event CI run `53011011875` and push CI run `53011005816` to completion for exact head `ca195046...`.
 2. Trace the operator identity state machine and test sequence around login, authenticated-session association and primary-device binding. Determine whether the test omitted the required association step or the UI/API authority transition is wrong. Preserve the authorization gate; fix only the proven defect on an isolated draft branch/commit.
 3. Rerun the relevant mobile workflow and confirm all exact-head required PR checks. Keep PRs #481/#482 draft, preserve scheduled cycles, and leave `main` unchanged.
+
+
+### CI poll — PR #482 exact head — 2026-12-31T17:51Z
+
+- Push-triggered Python CI run `53011005816`: Python 3.12 and 3.13 both completed success.
+- Pull-request Python CI run `53011011875`: Python 3.12 completed success; Python 3.13 remained in progress at this poll.
+- The pull-request mobile failure `53011011884` remains unresolved as described above. No retry, merge, or deployment was initiated.
+- Next: poll PR-event Python 3.13 to completion, then trace the mobile identity sequence without weakening its authority gate.
