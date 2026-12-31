@@ -1374,3 +1374,16 @@ Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, ins
 4. Demonstrate Kademlia random candidate selection and subnet diversity against adversarial and shared-NAT scenarios.
 5. Add retention challenge/renewal evidence separate from signed storage receipts.
 - Preserve existing schedules; no main changes.
+
+
+## DHT provider-liveness research continuation — 2026-12-31T16:12Z
+
+- Additional primary research covered the libp2p Kademlia DHT specification, py-libp2p 0.8.3 DHT API and release notes.
+- Confirmed the intended role separation in current IAOGPT code: the durable `/iaogpt` application DHT is constructed as `DHTMode.SERVER`; public `/ipfs` discovery is `DHTMode.CLIENT`. Retain this separation; only reliably reachable nodes should contribute to the DHT routing table. Genesis Solo remains possible without joining it.
+- The Kademlia specification distinguishes provider-record republishing from expiration and says the intervals are network-specific. IPFS's 22h republish/48h expiry values are examples, not values to copy blindly. Provider rendezvous keys use the content multihash (not a particular CID encoding); receivers must bind provider PeerInfo to the authenticated sender PeerID.
+- IAOGPT should define its own signed provider lease: PeerID binding, content multihash, expiry, renewal, and actual re-fetch/hash verification. Expired records are stale hints, never proof of data retention.
+- The application DHT registers validators for `iao`, `iaogpt-release`, and `iaogpt-mirror`, but its builder does not pass `strict_validation=True`. Enabling strict validation remains a candidate only after every key writer/reader and namespace is mapped and compatibility tests pass.
+- Updated PR #479 document now has 176 lines, including DHT client/server role separation, provider record freshness, multihash rendezvous and namespace validation. Exact head `0d37de8e75a8868855e68af66712145d95007e92`; file blob `c6b33fe2cb3a019f8398944b75d4b37ced127ef4`.
+- PR #479 latest exact-head workflows started: container [52993847850](https://github.com/alejandrofrigo/IAO/actions/runs/52993847850), mobile browser [52993847900](https://github.com/alejandrofrigo/IAO/actions/runs/52993847900), IAO CI [52993847836](https://github.com/alejandrofrigo/IAO/actions/runs/52993847836), quality [52993847846](https://github.com/alejandrofrigo/IAO/actions/runs/52993847846). All were pending at the first poll.
+- PR #478 all four tracked exact-head workflows are successful; PR remains draft/open/unmerged.
+- Main remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; no scheduled workflows changed or cancelled.
