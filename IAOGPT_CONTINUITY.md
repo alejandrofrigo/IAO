@@ -1832,3 +1832,33 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Poll the remaining exact-head #486 Python 3.12/3.13, mobile, execution-node and peer-distribution checks; inspect job logs/artifacts for any failure or false-positive scope. Keep #486 draft.
 2. Inspect and integrate the smallest runtime vertical slice connecting the already-existing sovereign peer admission/message protocol, native DCUtR transport, and opt-in replication worker. Add tests proving consent-gated message/replication path and restart/source-loss behavior; do not claim global production until real external reachability and persistent operation are evidenced.
 3. Preserve all main/scheduled workflows; no merge, deployment, paid service, Cloudflare dependency, or external resource enrollment without explicit authorization.
+
+
+## Resume update — 2026-12-31T18:48Z — replication runtime wiring and PR #486
+
+### Live validation refresh
+- Live `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; PR #486 remains draft/open/unmerged at exact head `ef43564eae54ffc265d12da5d1be04e546348dcb`.
+- PR #486 push Python CI run [53018935886](https://github.com/alejandrofrigo/IAO/actions/runs/53018935886): Python 3.12 and 3.13 both completed successfully.
+- PR #486 push mobile run [53018935887](https://github.com/alejandrofrigo/IAO/actions/runs/53018935887): success.
+- PR #486 PR-event Python CI [53018942087](https://github.com/alejandrofrigo/IAO/actions/runs/53018942087): Python 3.12 and 3.13 both success.
+- PR #486 PR-event execution node [53018941904](https://github.com/alejandrofrigo/IAO/actions/runs/53018941904): completed successfully, including unit/security suite, supervised runtime/recovery exercise and API/worker image builds. This is an ephemeral GitHub Actions execution, not a persistent public peer.
+- PR #486 PR-event public discovery [53018941932](https://github.com/alejandrofrigo/IAO/actions/runs/53018941932): success; discovery evidence only.
+- PR #486 peer distribution [53018941892](https://github.com/alejandrofrigo/IAO/actions/runs/53018941892): test job success; native Windows persistent-peer build was still in progress at 18:48Z; Termux publishing skipped. Full peer-distribution workflow is not yet complete.
+- Together with previously recorded exact-head quality, container, mobile, onion, Pages, persistent-worker, portable package, Termux qualification and autonomous self-review results, the only known outstanding PR #486 job is the Windows native peer build. Keep #486 draft/unmerged until it completes and the exact-head check set is reconciled.
+
+### Runtime integration source inspection
+- Re-inspected `tools/iao_libp2p_federation_node.py` on `main`. Contrary to the earlier narrow grep of only the individual protocol modules, the persistent node entrypoint already wires the complete vertical path:
+  - creates the local `SovereignPeerLedger`, persistent `ReplicationJournal`, Ed25519 application identity and X25519 encryption identity;
+  - adds `federation.replication` only under local federation consent;
+  - creates the authenticated Noise-protected libp2p host and attaches optional AutoNAT/Relay v2/DCUtR services;
+  - registers sovereign admission/message protocol and the E2E replication protocol on the same host;
+  - each cycle selects discovered peers that passed signed identity verification and negotiated the replication capability, queues encrypted heartbeats only after bilateral admission, and invokes `run_replication_transport_cycle` to verify remote Ed25519 acknowledgements and persist signed receipts;
+  - separately runs edge-shard replication and source-loss recovery when their distinct local opt-ins are enabled.
+- Relevant source ranges: startup and protocol registration lines 354–386, 411–412, 482–505, 535–580; consent-filtered peer selection and transport cycle lines 1659–1743; status report lines 2205–2215.
+- `omega/federation_replication_transport.py` implements the signed E2E transport and `tests/test_federation_replication_transport.py` tests queue/receipt persistence, inbound decryption/storage and retry behavior. These are source and test evidence, not proof that an external persistent peer is currently connected.
+- The previous “integrate the smallest vertical slice” action is therefore superseded as a source-wiring task: the integration is already present on `main`. The remaining work is runtime qualification and correcting any demonstrated failure, not duplicating this path.
+
+### Next exact action
+1. Poll the Windows native persistent-peer build in run [53018941892](https://github.com/alejandrofrigo/IAO/actions/runs/53018941892); inspect logs/artifacts if it fails and reconcile every exact-head PR #486 check.
+2. Inspect the execution-node and peer-distribution artifacts for actual runtime stage metrics. Preserve the distinction between test-runner execution, discovered/reachable peers, signed bilateral admission, signed application messages, durable remote receipts and successful source-loss recovery.
+3. Continue from any concrete runtime defect exposed by those artifacts. Keep all proposals draft/unmerged, preserve `main` and scheduled cycles, and do not deploy or claim global federation without real persistent P2P evidence.
