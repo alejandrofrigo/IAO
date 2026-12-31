@@ -5,6 +5,7 @@ import json
 import pytest
 
 import tools.iao_peer_runtime as peer_runtime
+from omega.federation_identity import load_or_create_key
 
 
 def test_preflight_reports_ready_only_after_local_prerequisites(monkeypatch, tmp_path):
@@ -40,12 +41,31 @@ def test_preflight_rejects_symlink_state_directory(tmp_path):
     assert report["checks"]["state_error"] == "STATE_DIRECTORY_MUST_NOT_BE_SYMLINK"
 
 
+def test_genesis_rejects_symlink_in_state_directory_ancestor(tmp_path):
+    target = tmp_path / "real-parent"
+    target.mkdir()
+    linked_parent = tmp_path / "linked-parent"
+    linked_parent.symlink_to(target, target_is_directory=True)
+    with pytest.raises(RuntimeError, match="GENESIS_STATE_PATH_ANCESTOR_MUST_NOT_BE_SYMLINK"):
+        peer_runtime.initialize_local_genesis(linked_parent / "genesis-solo")
+
+
+def test_identity_rejects_symlink_in_key_parent(tmp_path):
+    target = tmp_path / "real-keys"
+    target.mkdir()
+    linked_parent = tmp_path / "linked-keys"
+    linked_parent.symlink_to(target, target_is_directory=True)
+    with pytest.raises(RuntimeError, match="IDENTITY_PATH_ANCESTOR_MUST_NOT_BE_SYMLINK"):
+        load_or_create_key(linked_parent / "identity.key")
+
+
 def test_invalid_port_never_reports_ready(monkeypatch, tmp_path):
     monkeypatch.setattr(peer_runtime, "_module_available", lambda _name: True)
     monkeypatch.setattr(peer_runtime.sys, "version_info", (3, 12, 0))
     report = peer_runtime.preflight(tmp_path / "peer-state", 70000)
     assert report["status"] == "BLOCKED_LOCAL_PREREQUISITES"
     assert report["checks"]["port_error"] == "LISTEN_PORT_INVALID"
+
 
 def test_preflight_requires_tcp_quic_and_websocket_listeners(monkeypatch, tmp_path):
     monkeypatch.setattr(peer_runtime, "_module_available", lambda _name: True)
