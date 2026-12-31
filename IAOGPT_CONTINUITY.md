@@ -1741,3 +1741,28 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Finish exact-head push and PR-event validation for #484 and #485; inspect all failures, especially py-libp2p scoring contract and API identity session tests.
 2. Keep #484 and #485 draft/unmerged. Once #484 passes all required checks, use it as the corrected API base for the #483 browser test and rerun the mobile flow without weakening the authorization gate.
 3. Continue parallel validation of #477, #478 and #480. Preserve `main`, scheduled cycles, and all deployment settings.
+
+## Exact-head test results — 2026-12-31T18:34Z
+
+### PR #484 — identity association gate
+- Exact head `59d2fcdf8b0d7b27eda39120ce21cd56c2a50091` remains unchanged.
+- Push mobile `53016914527`, quality `53016914564`, and container qualification `53016914566`: all success. Push Python CI `53016914502` remains in progress on Python 3.12 and 3.13.
+- PR-event mobile `53016945334`, quality `53016945311`, container `53016945249`, Python CI `53016945289`, execution node `53016945269`, build supervisor `53016945378`, Pages `53016945300`, persistent worker `53016945276`, onion `53016945315`, Termux `53016945345`, portable package `53016945404`, and autonomous self-review `53016945265`: all success.
+- PR-event peer distribution `53016945248`: test job success; Windows native peer build still in progress; publish jobs skipped. Do not call the full run complete yet.
+- The mobile identity flow has passed in both push and PR-event contexts. Keep #484 draft/unmerged until remaining CI and Windows build finish.
+
+### PR #485 — GossipSub score gates
+- The workflow-filter correction changed the exact head from `8cfbeb05af7fa646e44011c504675d5281153af9` to `ea52657db1df262338f0efe479f024166e6448fe`; the former head's validation is superseded.
+- Dedicated GossipSub scoring contract passed on both exact-head events: push run `53017477491`, PR-event run `53017489888`. Each job executed the pinned py-libp2p 0.8.3 contract; push log confirms `7 passed`, lint and compile passed.
+- Mobile browser passed on push `53017477598` and PR-event `53017489689`.
+- Push quality `53017477542` and container `53017477497` remain in progress; push CI `53017477597` pending. PR quality `53017489824` and container `53017489775` remain in progress; PR CI `53017489831` pending. Persistent-worker PR run `53017489778` passed.
+- The dedicated workflow's branch filter now uses all branches with narrow file-path filters, so stacked follow-up PRs also execute the scoring contract. PR #485 remains draft/unmerged.
+
+### PR #477 — replica restart recovery evidence
+- Existing exact-head PR workflows all completed successfully, including shared Rust edge-core run `52989461483` and peer distribution run `52989461396`.
+- Shared edge-core log confirms `tests/two_peer_replica_recovery.rs` ran and passed (1 test, 0 failures), with other Rust edge-core test groups also passing. This is a same-process/loopback two-swarm test; it does not establish public Internet replication, independent persistent operators, or production durability.
+
+### Next exact action
+1. Finish #484 push Python CI and Windows peer build; if successful, preserve #484 as draft for user review.
+2. Finish #485 push/PR quality, CI and container checks; inspect any failures. Its dedicated scoring contract and mobile checks already pass on both events.
+3. Continue from #477's loopback recovery test toward independent-runtime durability only through explicit signed receipts and source-loss retrieval evidence. Preserve `main` and scheduled workflows.
