@@ -1,0 +1,53 @@
+name: Native DCUtR loopback integration
+
+on:
+  push:
+    paths:
+      - "omega/libp2p_nat_traversal.py"
+      - "omega/sovereign_libp2p_transport.py"
+      - "omega/sovereign_peer_cycle.py"
+      - "tests/test_native_dcutr_integration.py"
+      - ".github/workflows/native-dcutr-loopback.yml"
+  pull_request:
+    paths:
+      - "omega/libp2p_nat_traversal.py"
+      - "omega/sovereign_libp2p_transport.py"
+      - "omega/sovereign_peer_cycle.py"
+      - "tests/test_native_dcutr_integration.py"
+      - ".github/workflows/native-dcutr-loopback.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-dcutr-loopback-\${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  native-dcutr-loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned native P2P and development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,p2p]"
+      - name: Verify pinned dependencies
+        run: python -m pip check
+      - name: Run three-host DCUtR and signed-message integration
+        run: python -m pytest -q tests/test_native_dcutr_integration.py --junitxml=native-dcutr-junit.xml
+      - name: Upload direct-transport evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-dcutr-loopback-evidence
+          path: |
+            native-dcutr-evidence.json
+            native-dcutr-junit.xml
+          if-no-files-found: warn
