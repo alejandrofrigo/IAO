@@ -139,3 +139,16 @@ A second source/code cross-check on 2026-12-31 produced a more actionable findin
 - The current py-libp2p feature matrix labels WebRTC browser-to-server and private-to-private transports as prototype/unstable; WebTransport is also prototype/unstable. It documents that its experimental HTTP SDP harness is py↔py debugging only and is not interoperable with go/js browser peers. Source: https://pypi.org/project/libp2p/
 
 **Decision:** add a deterministic adversarial test/benchmark that demonstrates the random candidate selection actually operates in the pinned DHT lookup path; do not reimplement it. Treat browser-to-browser WebRTC and WebTransport as experimental until cross-implementation tests pass. Do not make the experimental SDP HTTP harness a production signaling dependency.
+
+
+### Supply-chain qualification for the P2P dependency
+- PyPI lists py-libp2p 0.8.3 as released on 2026-11-26, but reports no provenance metadata for its source distribution or wheel. Source: https://pypi.org/project/libp2p/
+- IAOGPT pins the version number in its optional dependency but does not pin a package artifact hash in `pyproject.toml`.
+
+**Decision:** before any py-libp2p upgrade or protocol-feature rollout, verify the upstream signed/tagged source, release artifact hashes and build provenance where available; record the exact installed artifact hash in CI evidence. Do not infer maliciousness from missing provenance, but do not treat a version pin alone as complete supply-chain verification.
+
+### DHT anti-eclipse and transport maturity refinements
+- py-libp2p v0.8.2 release notes describe randomized candidate selection within each Kademlia lookup round, while still contacting the closest BETA peers before returning. This mitigates first-hop steering by peers that generate IDs near a target key.
+- The py-libp2p package feature matrix marks browser-to-server and private-to-private WebRTC transports as prototype/unstable and WebTransport as prototype/unstable. Its experimental HTTP SDP harness is documented as py↔py-only and non-interoperable with go/js browser peers.
+
+**Decision:** verify randomized Kademlia selection through a deterministic adversarial test and record it as a dependency-provided mitigation, not an IAOGPT-authored feature. Do not claim production browser-to-browser WebRTC or WebTransport until cross-implementation qualification is complete.
