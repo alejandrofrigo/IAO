@@ -803,3 +803,21 @@ Refresh all 12 check runs for PR #473 exact head `49c14b8788c26a2a3b79f7d20b7748
 - Peer distribution [52869316457](https://github.com/alejandrofrigo/IAO/actions/runs/52869316457) completed successfully and published release `peer-e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36` with portable source, Termux installer, Windows installer, Windows executable and SHA-256 files. Release: https://github.com/alejandrofrigo/IAO/releases/tag/peer-e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36. These are install/distribution assets, not a running peer.
 - Some push-event workflows on the new launcher branch were cancelled by GitHub concurrency after sequential branch file updates; these were not main-branch runs. Avoid further writes to that branch while PR #474 checks are active.
 - Next: refresh PR #474 exact-head workflows. Keep draft until all pass. Do not attempt deployment without an explicitly configured, participant-controlled persistent host and operator authorization.
+
+
+## Resume update — 2026-12-31 (live inspection and Genesis launcher correction)
+
+### Live PR #474 — Genesis first-contact launcher
+- PR #474 remains draft/open, based on `main` at `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`: https://github.com/alejandrofrigo/IAO/pull/474
+- Initial head `ad3789616cf0c168e8e9ec4a42ed9b32441c9350` passed 10 workflow runs. Python 3.12/3.13 complete suites, quality gate, mobile integration, persistent-worker contract, API/worker identity tests and container builds passed.
+- Important scope: persistent deployment controller validation passed, but OCI publication and resilient deployment jobs were SKIPPED; the ephemeral execution-node workflow passed its test/evidence steps but is not persistent production.
+- Inspection found a concrete launcher defect: `tools/start_iaogpt_mesh.py` called `importlib.import_module` without importing `importlib`. Corrected by adding the missing import and a regression test in `tests/test_autonomous_mesh_bootstrap.py`.
+- Correction commits: launcher `d38339064f1669d7f211ee890e117086d0ebf383`; regression test / current PR head `9cbb444f255fbb90752a91c6b5f020b46b5621ec`. Both files were fetched back and verified on branch `fix/genesis-mesh-launcher-mainline-20261231`.
+- Fresh validation on the corrected head is running: quality gate [52877128497](https://github.com/alejandrofrigo/IAO/actions/runs/52877128497), mobile browser [52877128127](https://github.com/alejandrofrigo/IAO/actions/runs/52877128127), IAO CI [52877128226](https://github.com/alejandrofrigo/IAO/actions/runs/52877128226), container qualification [52877128144](https://github.com/alejandrofrigo/IAO/actions/runs/52877128144). Do not merge until these exact-head checks finish successfully and branch protections permit it.
+
+### Browser federation status
+- PR #471 remains draft and stacked on #470/#469. Its latest inspected validation run [52814781563](https://github.com/alejandrofrigo/IAO/actions/runs/52814781563) passed relay-candidate probing, local model inference and same-runner Chromium A/B, but both independent cross-runner peer jobs and the independent-peer verifier failed. No cross-runner application authentication, durable replica or production mesh is established.
+- Keep the browser transport investigation isolated; inspect exact peer logs and verifier output before proposing another protocol change. Do not promote Nostr identity proof or relay reservation into libp2p application authentication or federation admission.
+
+### Current next action
+Refresh the four corrected-head runs for PR #474. If any fail, inspect failed job logs and fix the specific cause on the same isolated branch, then rerun relevant checks. If all pass, inspect the full PR diff and branch protection state before considering the draft ready; do not merge a draft or bypass required review/protection. In parallel only where it does not disrupt active workflows, continue diagnosing PR #471's independent cross-runner relay failure. Keep all mainline cycles intact and preserve the distinction between CI qualification, ephemeral test peers, persistent nodes and actual global federation.
