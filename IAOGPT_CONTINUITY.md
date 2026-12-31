@@ -1796,3 +1796,13 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Poll push and pull-request checks for final PR #486 head ef43564eae54ffc265d12da5d1be04e546348dcb; inspect any failures and fix only evidence-backed defects.
 2. Keep #484, #485, #478, #480 and #486 draft/unmerged pending explicit user authorization.
 3. Continue strengthening Genesis Solo and federation data paths without turning discovery into membership or test-only loopback into public-network evidence.
+
+## PR #486 validation refresh — 2026-12-31T18:43Z
+
+- Final tested head remains ef43564eae54ffc265d12da5d1be04e546348dcb.
+- Pull-request mobile Chromium identity flow run 53018941896 completed successfully.
+- Push quality run 53018935909 and container run 53018935892 were still in progress; push CI 53018935886 and mobile 53018935887 were pending.
+- Pull-request quality run 53018941893 and container run 53018942010 were still in progress; PR CI 53018942087, peer distribution 53018941892, and GitHub Execution Node 53018941904 were pending.
+- Other completed PR checks at this exact head: onion qualification 53018941928, Pages build 53018942132, persistent worker 53018941934, autonomous self-review 53018942018, Termux qualification 53018941937, portable peer package 53018941912. Public P2P discovery evidence run 53018941932 was still in progress.
+- The public discovery workflow is an ephemeral GitHub Actions observation only. It is not a persistent runtime or proof of public federation membership.
+- No completed CI/quality/container conclusion is claimed for PR #486 yet. Keep it draft and do not merge.
