@@ -2046,3 +2046,11 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 2. Make the dedicated workflow executable from a supported trigger; run exact-head Rust/NDK/Gradle build, emulator install/launch, consent-off service check, ABI verification and APK upload. Inspect artifact metadata and checksum.
 3. If the emulator remains unavailable, preserve the built APK by moving artifact upload to an unconditional post-build step while keeping emulator qualification separately marked failed; never report emulator qualification as success when it did not run.
 4. Keep PR #489 draft and do not merge or publish a release until the app builds and emulator checks pass. Physical installation still requires the device owner's local confirmation/installation step; ChatGPT cannot directly install an APK on the user's Android device.
+
+
+### Android execution resumed — 2026-12-31
+- PR #489 branch workflow is confirmed present on the feature branch; the same path is absent from main. Push event for the branch produced Android workflow run 53023193151.
+- Exact run: host Rust library build and Kotlin UniFFI binding generation succeeded; cargo-ndk installation succeeded; arm64/x86_64 native build is in progress. Gradle APK assembly, emulator, ABI verification and artifact upload are pending. No APK artifact exists yet.
+- Follow-up workflow hardening committed on the same draft branch as 849e4da1d1d7929bdfe5f6517c32f93b0c57eb25: emulator and ABI checks continue far enough to upload an already-built debug APK even if emulator qualification fails; a final gate preserves failure status. This avoids losing the APK solely because emulator boot fails.
+- The follow-up commit has not appeared in the push-run listing at the last poll. Do not claim it ran until a matching Actions run is returned.
+- PR #489 remains draft/open; no merge, release, installation or federation deployment. Next: poll run 53023193151 to completion and inspect artifacts; then poll exact commit 849e4da1d1d7929bdfe5f6517c32f93b0c57eb25 for its hardened rerun. Physical installation still requires local user confirmation.
