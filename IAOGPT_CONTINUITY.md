@@ -1012,3 +1012,41 @@ Refresh PR #475 checks for head `25d15656e26cd9368eb43472afd056b8edbc88ea`. If w
 
 ### First next action
 Poll the four active PR #475 runs above until terminal and inspect exact failure logs. If Python and container contracts pass, record that narrow test result only. For browser E2E, prioritize obtaining a genuinely fresh, independently verifiable relay candidate or designing a separately labelled direct-WebRTC cross-runner test that does not depend on optional relay bootstrap; never bypass the stale/unverified candidate guard. The mobile persistence issue is provisionally improved by the passing run, but verify the test specifically asserts independent readback of `invitation-state` before closing the issue. Do not merge either draft or claim production/global federation.
+
+
+## Genesis Mesh execution — 2026-12-31T14:02:16.176Z (direct WebRTC cross-runner path)
+
+### Live reconciliation
+- Live `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; recent repository commit search shows no newer main commit. No mainline source or scheduled workflow was changed.
+- PR #475 remains open/draft/unmerged. Its base is `fix/browser-libp2p-half-close-stream` at `acbad6197fbd07972dc7d27a23342922aba6bb38`; latest head after this isolated update is `9711bdd02bd21009b251851cd32e8f53ac74b05d`.
+- PR #474 remains open/draft/unmerged at `9cbb444f255fbb90752a91c6b5f020b46b5621ec`. Its persistent onion workflow [52877132283](https://github.com/alejandrofrigo/IAO/actions/runs/52877132283) passed only the deployment-controller validation; image publication and resilient deployment jobs were skipped. The ephemeral execution-node workflow [52877132328](https://github.com/alejandrofrigo/IAO/actions/runs/52877132328) passed its tests and evidence upload but is explicitly an ephemeral runner, not a persistent Genesis runtime.
+
+### Exact-head PR #475 results before the direct-WebRTC change
+- Python 3.12/3.13 [52977100382](https://github.com/alejandrofrigo/IAO/actions/runs/52977100382), quality gate [52977100330](https://github.com/alejandrofrigo/IAO/actions/runs/52977100330), and mobile browser [52977100366](https://github.com/alejandrofrigo/IAO/actions/runs/52977100366) completed successfully.
+- Browser federation [52977100384](https://github.com/alejandrofrigo/IAO/actions/runs/52977100384): same-runner Chromium A/B passed; relay probe failed with `BROWSER_LIBP2P_BOOTSTRAP_EXPIRED_OR_UNVERIFIED`; verifier found zero peer summaries because the independent-peer jobs were gated on that probe. Artifact IDs: relay probe [18334743526](https://github.com/alejandrofrigo/IAO/actions/runs/52977100384/artifacts/18334743526), verifier diagnostic [18334223305](https://github.com/alejandrofrigo/IAO/actions/runs/52977100384/artifacts/18334223305), local A/B [18334298126](https://github.com/alejandrofrigo/IAO/actions/runs/52977100384/artifacts/18334298126).
+- Container qualification [52977100404](https://github.com/alejandrofrigo/IAO/actions/runs/52977100404) was still in progress at inspection; no conclusion recorded.
+
+### Isolated direct-WebRTC test-path change
+- On branch `debug/libp2p-handler-invocation-20261231`, updated only:
+  - `tests/browser-nostr-signaling-e2e.mjs`
+  - `tests/verify-browser-nostr-artifacts.mjs`
+  - `.github/workflows/browser-federation-e2e.yml`
+- The independent-runner test now has an explicit `IAO_NOSTR_E2E_TRANSPORT=webrtc-datachannel` mode: no Circuit Relay candidate manifest or relay-probe artifact is required; it expects an open direct WebRTC DataChannel, signed peer authentication, bilateral BASIC consent, signed membership-event exchange/verification, and content-hash-verified P2P artifact transfer over the WebRTC data channel.
+- The Circuit Relay v2 test mode remains separately supported and keeps its live-candidate freshness checks. The relay-candidate probe remains visible as an optional diagnostic job with tolerated failure; it no longer gates the direct-WebRTC cross-runner job.
+- Nostr is used only as replaceable signaling/discovery in this test path, not as the application data plane. The test still requires successful signaling relay access for automatic discovery; manual first-contact remains a separate path.
+- Sequential source commits:
+  - `e893e7c52446ba7c4fa1b058839a0d748248a1d4` — direct WebRTC test mode.
+  - `657b5dcbddc660917fd4b5a12fff4b06b462a64d` — verifier distinguishes WebRTC from Circuit Relay transport evidence.
+  - `9711bdd02bd21009b251851cd32e8f53ac74b05d` — workflow removes relay-probe dependency for direct WebRTC peers.
+- All three files were fetched back and their blob SHAs matched the update results.
+- Exact-head validation has started for `9711bdd02bd21009b251851cd32e8f53ac74b05d`:
+  - Browser federation [52977841602](https://github.com/alejandrofrigo/IAO/actions/runs/52977841602) — chromium A/B, independent peers A/B, model inference, and optional relay probe all in progress at last poll.
+  - Python CI [52977841681](https://github.com/alejandrofrigo/IAO/actions/runs/52977841681) — in progress.
+  - Container qualification [52977839574](https://github.com/alejandrofrigo/IAO/actions/runs/52977839574) — in progress.
+  - Quality gate [52977839577](https://github.com/alejandrofrigo/IAO/actions/runs/52977839577) — in progress.
+  - Mobile browser [52977839579](https://github.com/alejandrofrigo/IAO/actions/runs/52977839579) — in progress.
+  - Persistent worker contract [52977839558](https://github.com/alejandrofrigo/IAO/actions/runs/52977839558) — passed.
+- This is a new test design, not yet a demonstrated direct WebRTC success. GitHub-hosted runners do not prove independent operators or persistent production runtimes; no production, global federation, or durable cross-restart replication claim is made.
+
+### First next action
+Poll exact-head runs for `9711bdd02bd21009b251851cd32e8f53ac74b05d`. Inspect both direct-WebRTC peer logs and verifier output. If direct DataChannel connection, signed messages, bilateral consent, membership ledger verification, and P2P artifact hash transfer pass, record only that cross-runner test result and then add restart/source-loss persistence verification as a separate stage. If they fail, diagnose the first failed protocol stage from peer logs; do not reintroduce stale relay candidates or weaken freshness checks. Keep both PR #474 and #475 draft/unmerged and preserve `main` cycles.
