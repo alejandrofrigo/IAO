@@ -1249,3 +1249,22 @@ Poll all current-head PR #477 runs, inspect the dedicated Rust job logs and arti
 
 ### Next exact action
 Poll all check runs and workflows for head `691805b7568bea97072e30fecb11b2dd7d4bd87c`. Confirm rustfmt now passes, then inspect the actual owner-content recovery test output and any further failures. Fix only verified causes on this isolated branch, rerun all affected checks, and keep PR #477 draft. Do not merge or modify `main` until all required exact-head checks pass. Loopback test evidence must not be represented as public-Internet federation proof.
+
+
+## PR #477 owner-recovery validation completed — 2026-12-31T15:29Z
+
+### Exact-head evidence
+- Reconciled live PR #477: open, draft, unmerged; head `691805b7568bea97072e30fecb11b2dd7d4bd87c`. Live `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; no main changes.
+- Dedicated Rust edge-core run [52989461483](https://github.com/alejandrofrigo/IAO/actions/runs/52989461483) completed success. Both `rust-edge-core` and Windows portability jobs passed, including `cargo fmt --check`, durable-storage tests, cross-platform edge-core tests, and the step explicitly named “Qualify two independent libp2p Swarms, signed shard receipt, peer restart and origin-loss recovery”.
+- The exact integration command `cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --test two_peer_replica_recovery -- --nocapture` completed with `1 passed; 0 failed` in the Rust job log. This is direct evidence that the updated owner-authorized recovery integration test passed on this commit.
+- Rust edge-core suite reported 47 passed/0 failed; Windows portability suite reported 47 passed/0 failed. Native P2P/Tor run [52989461393](https://github.com/alejandrofrigo/IAO/actions/runs/52989461393) completed success: Rust daemon all-target tests/build/package and Python federation/Tor tests passed; Python federation job reports 68 passed.
+- Additional exact-head workflows completed success: portable peer binaries [52989461345](https://github.com/alejandrofrigo/IAO/actions/runs/52989461345), persistent onion deployment controller validation [52989461478](https://github.com/alejandrofrigo/IAO/actions/runs/52989461478), ephemeral GitHub execution node [52989461416](https://github.com/alejandrofrigo/IAO/actions/runs/52989461416), Pages [52989461355](https://github.com/alejandrofrigo/IAO/actions/runs/52989461355), quality [52989461324](https://github.com/alejandrofrigo/IAO/actions/runs/52989461324), mobile browser [52989461322](https://github.com/alejandrofrigo/IAO/actions/runs/52989461322), self-review [52989461451](https://github.com/alejandrofrigo/IAO/actions/runs/52989461451), container qualification [52989461387](https://github.com/alejandrofrigo/IAO/actions/runs/52989461387), and IAO CI [52989461332](https://github.com/alejandrofrigo/IAO/actions/runs/52989461332).
+- Commit check-run listing showed 25 successful and 5 skipped completed checks (the API count reported 31; the returned list contained 30 records). Skipped actions include production OCI publishing, resilient SSH/local deployment, deployment and package publishing. Therefore this is CI/test/build qualification, not a successful production deployment. Do not represent skipped deploy/publish as successful.
+
+### Scope and limits
+- Verified: owner-authorized plaintext recovery from ciphertext fetched from a restarted replica after source loss in the integration test; signed manifest/recovery envelope path and secret-not-persisted assertion are included in that test. Two independent libp2p Swarms are exercised in the test workflow.
+- Not verified: global public-Internet reachability, public NAT traversal, long-lived independent production nodes, continuous operation outside CI, or a live globally available Genesis Mesh. These checks are loopback/test-environment evidence. GitHub Actions and Pages are development/validation instruments, not indispensable Genesis Mesh components.
+- PR #477 remains draft and unmerged; no existing scheduled workflow was cancelled or altered.
+
+### Next action
+Keep PR #477 draft pending explicit product/review decision. Next engineering priority is to improve Genesis Solo and autonomous local runtime without introducing central dependencies, while preserving all existing scheduled evidence cycles. For any future public-network claim, first establish a replaceable, verifiable peer-discovery and transport path and report only observed public reachability. Do not treat skipped deployment jobs as blockers to local/core development or as deployment evidence.
