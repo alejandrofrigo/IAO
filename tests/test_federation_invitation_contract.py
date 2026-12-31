@@ -167,7 +167,11 @@ def test_bilateral_membership_events_are_signed_chained_and_verified_before_pers
 def test_nostr_identity_hello_does_not_accredit_membership_without_data_channel():
     transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
-    assert 'state: channel ? "PEER_AUTHENTICATED" : "PEER_IDENTITY_AUTHENTICATED"' in transport
+    assert 'const authenticationState = transport === "libp2p-circuit-relay-v2"' in transport
+    assert '? "LIBP2P_PEER_AUTHENTICATED"' in transport
+    assert ': channel ? "PEER_AUTHENTICATED" : "PEER_IDENTITY_AUTHENTICATED"' in transport
+    assert 'this.authenticatedPeers.add(peerId)' in transport
+    assert 'this.libp2pAuthenticatedPeers.add(peerId)' in transport
     assert 'event.state === "PEER_IDENTITY_AUTHENTICATED"' in chat
     assert 'IDENTITY_VERIFIED_WAITING_FOR_DATA_CHANNEL' in chat
     assert 'event.state === "PEER_AUTHENTICATED" && ["webrtc-datachannel","libp2p-circuit-relay-v2"].includes(event.transport)' in chat
