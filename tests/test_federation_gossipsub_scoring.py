@@ -10,12 +10,18 @@ from types import SimpleNamespace
 
 import pytest
 
-pytest.importorskip("libp2p", reason="py-libp2p is an optional P2P extra")
-
-from libp2p.pubsub.gossipsub import PROTOCOL_ID_V11
-from libp2p.pubsub.score import PeerScorer, ScoreParams, TopicScoreParams
-
 from omega.federation_gossipsub import FederationGossipBus, TOPIC
+
+_libp2p_gossipsub = pytest.importorskip(
+    "libp2p.pubsub.gossipsub", reason="py-libp2p is an optional P2P extra"
+)
+_libp2p_score = pytest.importorskip(
+    "libp2p.pubsub.score", reason="py-libp2p is an optional P2P extra"
+)
+PROTOCOL_ID_V11 = _libp2p_gossipsub.PROTOCOL_ID_V11
+PeerScorer = _libp2p_score.PeerScorer
+ScoreParams = _libp2p_score.ScoreParams
+TopicScoreParams = _libp2p_score.TopicScoreParams
 
 
 class _FakePubsub:
