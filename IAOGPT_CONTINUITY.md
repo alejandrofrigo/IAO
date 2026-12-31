@@ -975,3 +975,21 @@ Inspect the failed jobs and logs for PR #475 at its exact head, starting with br
 
 ### First next action
 On the isolated PR #475 branch, update the browser libp2p source-shape test to validate diagnostic handler invocation and context validation rather than require the old callback signature. Locate the Nostr identity assertion failure and revise it only to enforce the intended distinction among Nostr identity proof, libp2p transport authentication, and application/membership authentication. Then run the exact PR head CI/container contracts. Separately reproduce the mobile IndexedDB missing-record issue with transaction-level instrumentation before changing persistence. Keep stale candidate freshness guards intact; do not manufacture relay observations. Preserve draft status and all mainline scheduled workflows.
+
+
+## Implementation update — 2026-12-31 (PR #475 test-contract corrections)
+
+- Inspected the exact Python 3.12 job log for [run 52924853893](https://github.com/alejandrofrigo/IAO/actions/runs/52924853893). It confirms the two source-shape failures precisely:
+  1. `tests/test_browser_libp2p_webtransport_contract.py` expected two old `async ({ stream, connection }) =>` callbacks, but the diagnostic control handler now accepts `handlerContext`, logs invocation/context, validates stream and connection, then accesses `remotePeer`. The binary handler retains object destructuring.
+  2. `tests/test_federation_invitation_contract.py` expected the old two-state Nostr/WebRTC conditional. Current implementation distinguishes three cases: `LIBP2P_PEER_AUTHENTICATED` for the libp2p application handshake, `PEER_AUTHENTICATED` for an authenticated WebRTC DataChannel, and `PEER_IDENTITY_AUTHENTICATED` for identity/consent proof without a data channel.
+- Applied test-only corrections on the isolated PR #475 branch `debug/libp2p-handler-invocation-20261231`:
+  - `tests/test_browser_libp2p_webtransport_contract.py`: asserts diagnostic invocation and context validation precede connection access; separately checks the binary handler's object callback shape.
+  - `tests/test_federation_invitation_contract.py`: asserts all three authentication states remain distinct and verifies the libp2p-authenticated peer set is recorded.
+- GitHub commits created sequentially and files fetched back successfully:
+  - `590f6faf1f302db315f5d2878034a116196d0e32` — browser handler diagnostic contract.
+  - `25d15656e26cd9368eb43472afd056b8edbc88ea` — Nostr/libp2p authentication-state contract.
+- Querying pull_request workflow runs for the new head returned no runs yet. Therefore these test corrections are committed but not yet validated by CI; do not report the two failures as fixed until Python 3.12/3.13 and container/API contract jobs pass on the new exact head.
+- The mobile IndexedDB issue and stale bootstrap-candidate supply remain open. No changes were made to mobile persistence, relay freshness guards, production runtime, or `main`. PR #475 remains draft; no PR was merged.
+
+### First next action
+Refresh PR #475 checks for head `25d15656e26cd9368eb43472afd056b8edbc88ea`. If workflows have not started, inspect the PR's current check state and initiate only the existing branch validation workflow if a supported GitHub action is available. Then reproduce the mobile missing-`invitation-state` failure with transaction-level instrumentation. Keep the stale-candidate rejection intact and preserve mainline scheduled workflows.
