@@ -5,7 +5,6 @@ gate asymmetry. Synthetic score values are test fixtures only; they are not
 production reputation parameters or membership rules.
 """
 
-import math
 import unittest
 from types import SimpleNamespace
 
