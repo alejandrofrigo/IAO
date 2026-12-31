@@ -49,7 +49,7 @@ def test_peer_launcher_consent_is_basic_only_and_never_enables_privileged_scopes
     assert '"--storage-quota-bytes"' in launcher
 
 
-def test_production_peer_enables_replication_without_auto-offering_storage():
+def test_production_peer_enables_replication_without_auto_offering_storage():
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
     assert 'IAO_EDGE_REPLICATION_ENABLED: "${IAO_EDGE_REPLICATION_ENABLED:-true}"' in compose
     assert 'IAO_EDGE_STORAGE_OFFER_BYTES: "${IAO_EDGE_STORAGE_OFFER_BYTES:-0}"' in compose
