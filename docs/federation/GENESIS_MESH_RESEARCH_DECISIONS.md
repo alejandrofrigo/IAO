@@ -263,3 +263,17 @@ The audit distinguishes a scorer method existing from the runtime actually invok
 - score.py: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/score.py
 - gossipsub.py: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/gossipsub.py
 - pubsub.py: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/pubsub.py
+
+
+## 12. Gate asymmetry found in the pinned scorer
+
+Further inspection of the exact v0.8.3 ScoreParams implementation found an important conditional-path limitation:
+- allow_publish() and allow_gossip() special-case a one-topic request. That branch calculates topic_score() and subtracts only the generic behavior_penalty counter.
+- The one-topic shortcut therefore omits specialized P5 counters (GRAFT flood, IWANT/IHAVE spam, equivocation), P6 application score and P7 IP-colocation penalty.
+- The multi-topic path calls score(), and is_graylisted()/allow_px_from() also call score(); those paths include the aggregate P5/P6/P7 components.
+- The current IAOGPT wrapper usually calls these gates with a single topic. Thus, if nonzero P5/P6/P7 parameters were configured, publish/gossip decisions could disagree with the aggregate score, graylist and PX decisions.
+- Current IAOGPT weights are all zero, so this is a latent dependency behavior gap, not a newly active penalty or a regression in the current default runtime.
+
+**Decision:** do not enable nonzero P5/P6/P7 production weights through the current wrapper until this single-topic gate asymmetry is fixed upstream or safely corrected in a reviewed IAOGPT integration. Add characterization tests so this behavior cannot be mistaken for a fully effective reputation gate. Any future correction must preserve test coverage for shared-IP/NAT fairness and all four gate paths.
+
+Exact source: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/score.py (allow_publish, allow_gossip, score, is_graylisted and allow_px_from).
