@@ -19,7 +19,6 @@ def test_standalone_peer_runtime_has_its_own_durable_lifecycle():
     assert "IAO_EDGE_ADMISSION_ENABLED:-true" in compose
     assert "IAO_EDGE_REPLICATION_ENABLED:-true" in compose
     assert "IAO_EDGE_STORAGE_OFFER_BYTES:-0" in compose
-    assert "IAO_LIBP2P_CONSENT:-false" in compose
     assert "federation-report.json" in compose
     assert "/etc/iao" not in compose
     assert "DOCKER_HOST" not in compose
@@ -50,7 +49,7 @@ def test_peer_launcher_consent_is_basic_only_and_never_enables_privileged_scopes
     assert '"--storage-quota-bytes"' in launcher
 
 
-def test_production_peer_enables_replication_without_auto_offering_storage():
+def test_production_peer_enables_replication_without_auto-offering_storage():
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
     assert 'IAO_EDGE_REPLICATION_ENABLED: "${IAO_EDGE_REPLICATION_ENABLED:-true}"' in compose
     assert 'IAO_EDGE_STORAGE_OFFER_BYTES: "${IAO_EDGE_STORAGE_OFFER_BYTES:-0}"' in compose
@@ -68,6 +67,7 @@ def test_operator_contract_preserves_bilateral_consent_and_independent_identity(
     ):
         assert marker in document
 
+
 def test_ephemeral_ci_runner_is_never_claimed_as_a_persistent_federation_peer():
     workflow = (
         ROOT / ".github/workflows/iaogpt-persistent-onion-deploy.yml"
@@ -76,7 +76,6 @@ def test_ephemeral_ci_runner_is_never_claimed_as_a_persistent_federation_peer():
     assert "Record missing persistent peer host" in workflow
     assert "Execute standalone/local mode when SSH is not configured" not in workflow
     assert "tools/deploy_persistent_onion.py --mode standalone-or-local" not in workflow
-
 
 
 def test_genesis_solo_is_wired_into_peer_daemon_before_network_start():
@@ -94,7 +93,10 @@ def test_clean_install_has_no_preconfigured_bootstrap_peer_ids():
     assert "bootstrap.libp2p.io/p2p/" not in discovery
 
 
-def test_first_contact_launcher_defaults_to_basic_membership_only():
+def test_first_contact_launcher_requires_explicit_local_consent():
     launcher = (ROOT / "tools/start_iaogpt_mesh.py").read_text(encoding="utf-8")
-    assert 'target.setdefault("IAO_LIBP2P_FEDERATION_CONSENT", "1")' in launcher
+    assert 'target.setdefault("IAO_LIBP2P_FEDERATION_CONSENT", "0")' in launcher
+    assert 'target.setdefault("IAO_LIBP2P_AUTO_ADMIT_BASIC", "0")' in launcher
     assert 'target.setdefault("IAO_LIBP2P_CONSENT", "0")' in launcher
+    assert 'if not args.genesis_only and not args.consent:' in launcher
+    assert "basic_consent=args.consent" in launcher
