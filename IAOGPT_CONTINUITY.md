@@ -1766,3 +1766,33 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Finish #484 push Python CI and Windows peer build; if successful, preserve #484 as draft for user review.
 2. Finish #485 push/PR quality, CI and container checks; inspect any failures. Its dedicated scoring contract and mobile checks already pass on both events.
 3. Continue from #477's loopback recovery test toward independent-runtime durability only through explicit signed receipts and source-loss retrieval evidence. Preserve `main` and scheduled workflows.
+
+## Acceleration update — 2026-12-31T18:45Z — identity/GossipSub validation and replication storage hardening
+
+### Live reconciliation
+- Verified main remains e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36; no merge or deployment was performed.
+- Re-read this checkpoint from ops/iaogpt-continuity; source blob SHA 8da24c49bb3b7f599b0f82b8abcd6fddae54e320.
+- Existing scheduled/main workflows were not modified.
+
+### Completed exact-head validation
+- PR #484 head 59d2fcdf8b0d7b27eda39120ce21cd56c2a50091: all 4 push workflows and all 13 pull-request workflows completed successfully, including identity mobile, CI, container, quality, peer distribution and execution-node checks. Draft/open/unmerged.
+- PR #485 head ea52657db1df262338f0efe479f024166e6448fe: all 5 push workflows and all 6 pull-request workflows completed successfully, including dedicated GossipSub scoring contract on both events. Draft/open/unmerged.
+- PR #478 head 1c26d144d03a46d21e7cd5b218fb586de9376685: all 12 pull-request workflows completed successfully. Draft/open/unmerged.
+- PR #480 head 9730632539886e899e73e2ab1bc600f7cbacd1bf: all 11 pull-request workflows completed successfully. Draft/open/unmerged.
+- These results qualify code and tests at exact commits; they do not establish public federation operation or production deployment.
+
+### New isolated storage hardening PR #486
+- Created draft PR: https://github.com/alejandrofrigo/IAO/pull/486
+- Branch: fix/replication-journal-private-state-20261231
+- Latest head: ef43564eae54ffc265d12da5d1be04e546348dcb; base is unchanged main.
+- Changed only omega/federation_replication.py and tests/test_federation_replication.py.
+- The replication inbox may contain decrypted application payloads. The patch rejects symlink ancestors and non-regular DB targets, enforces owner-only 0600 permissions on the SQLite DB and live WAL/SHM files, and re-applies permissions on reopen.
+- Added regression tests for private permissions after creation/reopen and rejection of symlinked parent/database paths.
+- Files fetched back from GitHub after write: source blob 37d88ba51e7eeedd6cfc1e0fba79151e2d77a7bf; test blob f9a5bcd51c03be6ba2b722c2e5898a3e52edf29e.
+- Exact-head push/PR workflow runs had not yet appeared for the final commit at the time of this update. Earlier pre-correction head 0629f1604d7c0185a1082cf6904cfeccf37ec97a had started runs 53018890380, 53018890391, 53018890364, 53018890365 and PR runs 53018896508, 53018896527, 53018896489, 53018896528, 53018896509, 53018896491, 53018896564, 53018896479, 53018896529, 53018896520, 53018896442, 53018896441, 53018896435. These runs are superseded by the final commit and must not be counted as its validation.
+- No merge, deployment, runtime activation, or scheduled-workflow changes.
+
+### Next exact action
+1. Poll push and pull-request checks for final PR #486 head ef43564eae54ffc265d12da5d1be04e546348dcb; inspect any failures and fix only evidence-backed defects.
+2. Keep #484, #485, #478, #480 and #486 draft/unmerged pending explicit user authorization.
+3. Continue strengthening Genesis Solo and federation data paths without turning discovery into membership or test-only loopback into public-network evidence.
