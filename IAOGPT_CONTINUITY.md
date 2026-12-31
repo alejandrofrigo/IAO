@@ -1607,3 +1607,19 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - PR #482 remains open/draft, stacked on PR #481; current branch head is `ca19504673434ad36f3ef7e73a66da8ac53ed45b`. No merge/deploy.
 - The earlier push runs for head `3bf73e019f3e5da5705837c33f8c19189a68a9d0` are stale and must not be used to qualify the corrected branch. Fresh push-triggered checks for the corrected exact head: mobile `53011005725` in progress; quality `53011005734` in progress; container qualification `53011006378` pending; full CI `53011005816` pending. No PR-event runs were returned at this poll.
 - Next: poll these four runs for the corrected head only, inspect failures, then verify PR-event checks. Do not mark #482 qualified from the prior SHA.
+
+
+## Continuity refresh — PR #482 exact-head polling — 2026-12-31
+
+- Re-read this file from `ops/iaogpt-continuity` (source blob `da1f7795b092127c060a46b05833b77917ee58e5`) and reconciled current PRs and latest repository commits.
+- `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+- PR #481 remains draft/open/unmerged; its corrected rollback change is validated by all 12 exact-head PR workflows, including successful Windows native peer build and artifact `18347743798` (SHA-256 `f58b36dcccba793d3c42e7f40e9af2d1b78cab9b3e0f5f5b43353a8aac51e1a0`).
+- PR #482 remains draft/open/unmerged and stacked on #481. Current corrected head `ca19504673434ad36f3ef7e73a66da8ac53ed45b`; no merge or deployment.
+- Exact-head push validation refresh:
+  - Mobile Chromium `53011005725`: success.
+  - Quality gate `53011005734`: success.
+  - Python CI `53011005816`: Python 3.12 and 3.13 jobs both in progress at latest poll.
+  - Container qualification `53011006378`: Docker worker-image build and API/worker identity contract tests both in progress.
+  - No PR-event workflows were returned for this exact head yet. Do not declare #482 fully qualified until required exact-head CI/container checks and PR checks complete.
+- No code or live state changed in this polling step; no deployment, merge, or scheduled workflow interruption.
+- Next: poll `53011005816` and `53011006378`, inspect any failed step logs, and confirm PR-event checks for `ca195046...`. Preserve both draft PRs and `main`.
