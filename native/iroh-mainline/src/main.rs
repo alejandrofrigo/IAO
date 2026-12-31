@@ -25,8 +25,8 @@ use iroh_mainline_endpoint_discovery::{
 };
 use n0_future::StreamExt;
 use n0_mainline::{Dht, Id, Mode, MutableItem, SigningKey};
-use udp_addr_index::Server;
 use serde::{Deserialize, Serialize};
+use udp_addr_index::Server;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use zeroize::Zeroize;
 
@@ -800,7 +800,10 @@ mod tests {
 
     #[test]
     fn mainline_index_port_defaults_and_rejects_zero() {
-        assert_eq!(configured_dht_port(None).unwrap(), DEFAULT_MAINLINE_DHT_PORT);
+        assert_eq!(
+            configured_dht_port(None).unwrap(),
+            DEFAULT_MAINLINE_DHT_PORT
+        );
         assert_eq!(configured_dht_port(Some("60200")).unwrap(), 60200);
         assert!(configured_dht_port(Some("0")).is_err());
         assert!(configured_dht_port(Some("not-a-port")).is_err());
