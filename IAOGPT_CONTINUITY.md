@@ -1655,3 +1655,20 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - Pull-request Python CI run `53011011875`: Python 3.12 completed success; Python 3.13 remained in progress at this poll.
 - The pull-request mobile failure `53011011884` remains unresolved as described above. No retry, merge, or deployment was initiated.
 - Next: poll PR-event Python 3.13 to completion, then trace the mobile identity sequence without weakening its authority gate.
+
+
+## Continuity refresh — PR #482 CI completion and PR #483 mobile gate correction — 2026-12-31T17:53Z
+
+- Re-read this durable checkpoint from `ops/iaogpt-continuity`; source blob: `01e8f4efb89790853cb5a665bd96b8f2a1be5fc6`.
+- Reconciled latest repository commit listing: `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; no merge/deployment.
+- PR #482 exact head `ca19504673434ad36f3ef7e73a66da8ac53ed45b` remains draft/open/unmerged. Pull-request CI run `53011011875` has now completed successfully on Python 3.12 and 3.13; push CI `53011005816` also succeeded on both versions. Its PR-event mobile run `53011011884` remains failed due to the browser test attempting primary-device binding immediately after login, before the separate authenticated-session association action. Production UI correctly keeps binding disabled until authority is `IDENTITY_BOUND_READ_ONLY`; do not weaken this gate.
+- Implemented a test-only follow-up on new branch `test/mobile-operator-association-gate-20261231`, commit `9488d01187a73ec1ed266e8752983cd1091b198c`. It updates only `tests/browser/test_operator_identity_mobile.py`: after login, the test explicitly clicks “Asociar sesión autenticada”, waits for “ASOCIACIÓN VERIFICADA”, then asserts device binding is enabled and proceeds. No production source or permissions were changed.
+- Opened draft PR #483, stacked on PR #482: https://github.com/alejandrofrigo/IAO/pull/483. Exact head `9488d01187a73ec1ed266e8752983cd1091b198c`; base branch `fix/repair-infra-failure-classification-20261231` at `ca195046...`. PR #483 is not yet validated.
+- Exact-head push runs for PR #483 are pending: CI `53011966463`, container qualification `53011965927`, quality `53011965965`, mobile browser `53011965964`. No PR-event runs were returned at first poll.
+- No mainline code, Genesis Mesh protocol, identity authority, federation membership, scheduled cycles, or deployment changed. No merge, deploy, workflow cancellation, or paid service was used.
+
+### Next exact action
+
+1. Poll the four PR #483 push runs above; confirm whether the mobile test now follows the intended association state transition. If it fails, inspect logs and correct only the proven issue.
+2. Verify exact-head PR-event workflows once GitHub reports them. Keep PRs #481, #482, and #483 draft/unmerged; keep `main` intact.
+3. Resume Genesis Solo/P2P work from the existing continuity trail after this validation: optional/distributed discovery, explicit peer consent and signed first contact, durable encrypted replication and source-loss recovery. Do not claim public federation membership or remote durability without corresponding signed receipts and recovery tests.
