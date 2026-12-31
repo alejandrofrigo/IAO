@@ -2064,3 +2064,25 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - Artifact `iaogpt-android-edge-debug`, ID `18355423013`, SHA-256 reported by GitHub for the ZIP: `25e31342645c718e38527f12d956410ac033ca857b8948e586ff130a93d35360`. Downloaded and extracted in the working container; contains `app-debug.apk` (32,326,438 bytes). APK SHA-256: `8853521ec188c0a30f4b69c400229460e7088474cbe1171afd727c0b29a24124`. Verified APK package structure and native libraries `arm64-v8a/libiaogpt_mobile_edge_core.so` and `x86_64/libiaogpt_mobile_edge_core.so`.
 - This establishes a downloadable debug APK and successful emulator install/launch on the latest run; it does NOT establish installation or operation on the user's physical Android phone, nor a live P2P connection, federation membership, persistent runtime, or external deployment.
 - Next action: provide the verified APK to the user for local installation and owner-controlled activation. Then obtain device-side evidence before claiming the phone is an active node. Investigate the final workflow gate separately; do not mark the PR fully green or merge it.
+
+
+## Android physical-device error — 2026-12-31T23:16Z
+
+### Device evidence and root-cause diagnosis
+- User-provided Android screenshot shows the invitation UI and the exact failure `EDGE_IDENTITY_PATH_UNSAFE` after tapping the network-only invitation acceptance button. The optional storage checkbox is unchecked; no storage consent was given.
+- Inspected `mobile/android/app/src/main/java/org/iaogpt/edge/EdgeIdentity.kt` on the Android implementation branch. `EdgeIdentityStore.loadOrCreateSeed()` rejects the identity file when `keyFile.isSymbolicLinkCompat()` is true. The helper implemented this as `exists() && canonicalFile != absoluteFile`.
+- Root-cause hypothesis: Android may expose its app-private no-backup directory via a canonical alias (e.g. `/data/user/0` vs `/data/data`). Comparing canonical and absolute paths of a legitimate child file can therefore falsely classify it as a symlink. This matches the exact UI error. It is a strongly supported source-level diagnosis; physical-device confirmation requires a rebuilt APK.
+ 
+### Isolated correction proposal
+- Created branch `fix/android-identity-symlink-check-20261231` and draft PR #490 (stacked; duplicate proposal): https://github.com/alejandrofrigo/IAO/pull/490
+- Created build-trigger branch `build/android-identity-symlink-fix-20261231` and draft PR #491: https://github.com/alejandrofrigo/IAO/pull/491
+- Exact head: `206d429ff2c4b4331cbc6641bccd2f8b5b39c09c`.
+- Changed only `mobile/android/app/src/main/java/org/iaogpt/edge/EdgeIdentity.kt`: the guard now uses `java.nio.file.Files.isSymbolicLink(toPath())` to inspect the identity file entry itself, preserving fail-closed behavior on check errors and avoiding rejection solely due to Android path aliases.
+- The updated file was fetched back and verified at blob `28df3e950f0266bba80176d26532bb01a261ce15`.
+- Push workflows for exact head: quality gate run 53054057346, mobile browser integration 53054057239, container qualification 53054057312, and IAO CI 53054057355 were all in progress at inspection. No Android-specific qualification run was present in the returned push-run list yet.
+- Both PRs remain draft/unmerged. No new APK has been built or delivered; the user's current app still needs a corrected build and physical-device retest.
+
+### Safety and next action
+- Do not ask the user to enable optional storage. Network-only consent remains distinct from storage/compute/inference.
+- Poll exact-head checks; establish Android build/emulator qualification for the corrected source, produce a new APK, verify its checksum, then ask the user to install it and retry the already-selected network-only action.
+- Do not claim P2P is active until the device reports a running service and an authenticated peer. No progress percentage is added because the code correction is not yet built and tested on the physical device.
