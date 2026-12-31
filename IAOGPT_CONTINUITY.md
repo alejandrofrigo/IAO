@@ -2054,3 +2054,13 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - Follow-up workflow hardening committed on the same draft branch as 849e4da1d1d7929bdfe5f6517c32f93b0c57eb25: emulator and ABI checks continue far enough to upload an already-built debug APK even if emulator qualification fails; a final gate preserves failure status. This avoids losing the APK solely because emulator boot fails.
 - The follow-up commit has not appeared in the push-run listing at the last poll. Do not claim it ran until a matching Actions run is returned.
 - PR #489 remains draft/open; no merge, release, installation or federation deployment. Next: poll run 53023193151 to completion and inspect artifacts; then poll exact commit 849e4da1d1d7929bdfe5f6517c32f93b0c57eb25 for its hardened rerun. Physical installation still requires local user confirmation.
+
+
+## Android physical-node qualification update — 2026-12-31T19:50Z
+
+- Reconciled the Android qualification runs for PR #489 (draft/open; no merge or production deployment).
+- Run [53023193151](https://github.com/alejandrofrigo/IAO/actions/runs/53023193151) failed during emulator launch; no artifact was produced.
+- Run [53023761482](https://github.com/alejandrofrigo/IAO/actions/runs/53023761482), head `849e4da1d1d7929bdfe5f6517c32f93b0c57eb25`: APK assembly succeeded; Android 15 emulator install/launch succeeded; both native ABI packaging checks succeeded; artifact upload succeeded. The final workflow enforcement step failed, so the overall job/run is FAILED despite those successful qualification substeps. The exact failure message for the final enforcement step was not available from the job-step summary.
+- Artifact `iaogpt-android-edge-debug`, ID `18355423013`, SHA-256 reported by GitHub for the ZIP: `25e31342645c718e38527f12d956410ac033ca857b8948e586ff130a93d35360`. Downloaded and extracted in the working container; contains `app-debug.apk` (32,326,438 bytes). APK SHA-256: `8853521ec188c0a30f4b69c400229460e7088474cbe1171afd727c0b29a24124`. Verified APK package structure and native libraries `arm64-v8a/libiaogpt_mobile_edge_core.so` and `x86_64/libiaogpt_mobile_edge_core.so`.
+- This establishes a downloadable debug APK and successful emulator install/launch on the latest run; it does NOT establish installation or operation on the user's physical Android phone, nor a live P2P connection, federation membership, persistent runtime, or external deployment.
+- Next action: provide the verified APK to the user for local installation and owner-controlled activation. Then obtain device-side evidence before claiming the phone is an active node. Investigate the final workflow gate separately; do not mark the PR fully green or merge it.
