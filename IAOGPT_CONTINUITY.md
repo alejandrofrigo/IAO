@@ -785,3 +785,12 @@ Refresh all 12 check runs for PR #473 exact head `49c14b8788c26a2a3b79f7d20b7748
 - The published browser chat `https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html` exposes a direct pairing panel: generate peer card, create offer, accept offer, apply answer. The UI requires each browser's own first-send BASIC consent. Its own copy warns that it does not configure STUN/TURN or a signaling relay, so direct connection between private networks may fail. Pages workflow [52869316512](https://github.com/alejandrofrigo/IAO/actions/runs/52869316512) completed successfully after #472 merge.
 - This UI is a potential participant-controlled first-contact path, but no real remote runtime has yet used it. Public DHT discovery still has no bootstrap route; sovereign cycle is still skipped on ephemeral runner; global mesh, remote durable replication and recovery remain unproven.
 - Next: refresh mainline post-merge workflows and PR #473 mergeability. If mainline runs settle and GitHub reports mergeable with all checks green, merge #473 without bypassing protections. Then continue live peer proof only when a participant-controlled persistent runtime and explicit local consent are available.
+
+
+## Clean mainline launcher PR — 2026-12-31T00:25Z
+
+- GitHub reported PR #473 `mergeable_state=dirty` after retargeting from the pre-squash PR #472 branch to `main`; the branch still carried the old 25-commit base history. No force-push or bypass was attempted.
+- Created clean branch `fix/genesis-mesh-launcher-mainline-20261231` from merged `main` SHA `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`, reapplied the explicit-consent launcher and updated its two tests. The new branch has exactly three changed files: `tools/start_iaogpt_mesh.py`, `tests/test_autonomous_mesh_bootstrap.py`, and `tests/test_peer_runtime_contract.py`.
+- Opened draft PR [#474](https://github.com/alejandrofrigo/IAO/pull/474), head `ad3789616cf0c168e8e9ec4a42ed9b32441c9350`, base `main`. Ten workflows were queued/in progress at first refresh; keep draft until all required checks pass.
+- Closed PR #473 as superseded by #474. Its prior all-green checks remain historical evidence for the code, but do not substitute for #474's clean-base validation.
+- Next: refresh PR #474's exact-head workflows; inspect any failures. Keep mainline workflow concurrency intact and do not merge while the post-merge #472 mainline runs remain active. The live-network blockers from the prior sections remain unchanged.
