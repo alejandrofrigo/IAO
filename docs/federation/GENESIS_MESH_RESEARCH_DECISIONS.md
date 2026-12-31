@@ -132,3 +132,10 @@ A second source/code cross-check on 2026-12-31 produced a more actionable findin
 - The libp2p GossipSub v1.2 specification is marked Working Draft, so IDONTWANT must remain optional and negotiated only with compatible peers: https://github.com/libp2p/specs/blob/master/pubsub/gossipsub/gossipsub-v1.2.md
 - The v1.3 extensions control-message specification is marked Candidate Recommendation, not a universal mandatory baseline: https://github.com/libp2p/specs/blob/master/pubsub/gossipsub/gossipsub-v1.3.md
 - libp2p's security guidance explicitly notes that authenticated encrypted transport does not itself provide application authorization, and that Sybil/eclipse-style attacks remain possible: https://libp2p.io/docs/security-considerations
+
+
+### Further py-libp2p 0.8.3 findings: Kademlia and WebRTC maturity
+- The v0.8.2 release notes (included in the pinned 0.8.3 line) state that each Kademlia lookup round randomizes selection from the closest-peer window rather than always querying the strictly closest ALPHA peers first. The stated goal is to reduce the ability of a peer that mines an ID near a target key to control the first lookup hop, while still contacting the BETA closest peers before returning. This is useful anti-eclipse hardening already present in the pinned dependency: https://py-libp2p.readthedocs.io/en/stable/release_notes.html
+- The current py-libp2p feature matrix labels WebRTC browser-to-server and private-to-private transports as prototype/unstable; WebTransport is also prototype/unstable. It documents that its experimental HTTP SDP harness is py↔py debugging only and is not interoperable with go/js browser peers. Source: https://pypi.org/project/libp2p/
+
+**Decision:** add a deterministic adversarial test/benchmark that demonstrates the random candidate selection actually operates in the pinned DHT lookup path; do not reimplement it. Treat browser-to-browser WebRTC and WebTransport as experimental until cross-implementation tests pass. Do not make the experimental SDP HTTP harness a production signaling dependency.
