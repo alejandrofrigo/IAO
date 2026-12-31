@@ -748,3 +748,12 @@ Refresh all 12 check runs for PR #473 exact head `49c14b8788c26a2a3b79f7d20b7748
 - Corrected the function name to valid Python on PR #473. Exact new head: `8e5d553c2160066ffe16d3db174b449bca8908d5`; test file blob: `bf8c7e5e1d6c19d09a3966804428b5c40a32436f`.
 - Three exact-head checks were queued at the first refresh (mobile Chromium, validation, contract); prior attempts on earlier heads remain historical and are not evidence for this head.
 - Next: wait for exact-head checks to settle; inspect any failed job logs before another change. No merge or deployment.
+
+
+## Genesis Solo integrated; launcher retargeted — 2026-12-31T00:19Z
+
+- PR [#472](https://github.com/alejandrofrigo/IAO/pull/472) was marked ready after all 16 exact-head workflows succeeded and was squash-merged. Merge commit: `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`. This integrates local Genesis Solo and optional operator-provided first-contact route support; it does not make the global mesh live.
+- Retargeted PR [#473](https://github.com/alejandrofrigo/IAO/pull/473) from the now-merged PR #472 branch to `main`; base SHA is now `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`. It remains draft and unmerged. Exact head remains `8e5d553c2160066ffe16d3db174b449bca8908d5`.
+- Fresh validation was triggered by retargeting. At the last refresh, Python 3.12/3.13, container/API contract and quality validation were in progress; mobile Chromium and contract checks succeeded. Do not merge until every required check on the final base/head combination passes.
+- Global operation remains unproven: the last public discovery evidence had zero authenticated peers; no persistent remote peer, signed application exchange, durable remote replication or source-loss recovery has been demonstrated.
+- Next: refresh PR #473 exact-head checks on base `main`; diagnose any concrete failure, then integrate only when all required checks pass. After code integration, a persistent participant-controlled runtime and a reachable first-contact route are still needed for live-network proof.
