@@ -34,18 +34,46 @@ class ReplicationJournal:
         if not 1 <= max_pending_per_peer <= 1_000_000:
             raise ValueError("INVALID_PENDING_LIMIT")
         self.max_pending_per_peer = max_pending_per_peer
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._reject_symlink_ancestors(self.path)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if self.path.is_symlink():
             raise RuntimeError("REPLICATION_DB_SYMLINK_REFUSED")
+        if self.path.exists() and not self.path.is_file():
+            raise RuntimeError("REPLICATION_DB_NOT_REGULAR_FILE")
         self._init()
+        self._secure_database_files()
+
+    @staticmethod
+    def _reject_symlink_ancestors(path: Path) -> None:
+        absolute = path.absolute()
+        for component in (absolute, *absolute.parents):
+            if component.is_symlink():
+                raise RuntimeError("REPLICATION_PATH_ANCESTOR_MUST_NOT_BE_SYMLINK")
+
+    def _secure_database_files(self) -> None:
+        # The inbox may contain decrypted application payloads. Keep the
+        # database and any live SQLite sidecars private to this local node.
+        for candidate in (
+            self.path,
+            Path(str(self.path) + "-wal"),
+            Path(str(self.path) + "-shm"),
+        ):
+            if candidate.exists() and not candidate.is_symlink():
+                os.chmod(candidate, 0o600)
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA synchronous=FULL")
-        db.execute("PRAGMA foreign_keys=ON")
-        return db
+        try:
+            os.chmod(self.path, 0o600)
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA foreign_keys=ON")
+            self._secure_database_files()
+            return db
+        except Exception:
+            db.close()
+            raise
 
     def _init(self):
         with closing(self._connect()) as db:
