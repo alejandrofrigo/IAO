@@ -45,7 +45,17 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     assert "connectionEncrypters: [noise()]" in entry
     assert "connectionEncryption:" not in entry
     hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
-    assert hostless.count('async ({ stream, connection }) =>') == 2
+    control_handler = hostless.split('await node.handle("/iaogpt/federation/1.0.0"', 1)[1].split(
+        'await node.handle("/iaogpt/federation-binary/1.0.0"', 1
+    )[0]
+    binary_handler = hostless.split('await node.handle("/iaogpt/federation-binary/1.0.0"', 1)[1].split(
+        "await node.start();", 1
+    )[0]
+    assert "async (handlerContext = {}) =>" in control_handler
+    assert "LIBP2P_CONTROL_HANDLER_INVOKED" in control_handler
+    assert "LIBP2P_CONTROL_HANDLER_CONTEXT_INVALID" in control_handler
+    assert control_handler.index("LIBP2P_CONTROL_HANDLER_INVOKED") < control_handler.index("connection.remotePeer.toString()")
+    assert "async ({ stream, connection }) =>" in binary_handler
     assert "async (stream, connection) =>" not in hostless
     assert "sendLibp2pStreamChunks" in hostless
     assert "stream.send(" in hostless
