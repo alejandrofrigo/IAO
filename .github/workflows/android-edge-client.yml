@@ -50,6 +50,8 @@ jobs:
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
       - name: Install and launch APK in Android 15 emulator
+        id: emulator_qualification
+        continue-on-error: true
         uses: ReactiveCircus/android-emulator-runner@v2
         env:
           # Allow the action to boot with the TCG software CPU backend on runners without KVM.
@@ -83,15 +85,27 @@ jobs:
               false
             fi
       - name: Verify native P2P libraries are packaged for both Android ABIs
+        id: abi_verification
+        continue-on-error: true
         working-directory: mobile/android
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           unzip -l "$APK" | grep -F "lib/arm64-v8a/libiaogpt_mobile_edge_core.so"
           unzip -l "$APK" | grep -F "lib/x86_64/libiaogpt_mobile_edge_core.so"
       - name: Publish opt-in Android debug APK for physical-device qualification
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: iaogpt-android-edge-debug
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Enforce emulator and ABI qualification results
+        if: always()
+        env:
+          EMULATOR_OUTCOME: ${{ steps.emulator_qualification.outcome }}
+          ABI_OUTCOME: ${{ steps.abi_verification.outcome }}
+        run: |
+          test "$EMULATOR_OUTCOME" = "success"
+          test "$ABI_OUTCOME" = "success"
