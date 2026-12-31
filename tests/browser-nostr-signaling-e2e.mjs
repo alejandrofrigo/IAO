@@ -10,8 +10,9 @@ const nostr = fs.readFileSync("web/nostr-signaling.js");
 const nostrBundle = fs.readFileSync("web/nostr-tools.bundle.js");
 const libp2pBundle = fs.readFileSync("web/libp2p-browser.bundle.js");
 const bootstrapManifest = JSON.parse(fs.readFileSync("web/libp2p-browser-bootstrap.json", "utf8"));
+const directWebRTCMode = process.env.IAO_NOSTR_E2E_TRANSPORT === "webrtc-datachannel";
 const relayProbePath = "artifacts/browser-libp2p/summary.json";
-const relayProbeBytes = fs.existsSync(relayProbePath) ? fs.readFileSync(relayProbePath) : null;
+const relayProbeBytes = !directWebRTCMode && fs.existsSync(relayProbePath) ? fs.readFileSync(relayProbePath) : null;
 const relayProbe = relayProbeBytes
   ? JSON.parse(relayProbeBytes.toString("utf8"))
   : {
@@ -21,61 +22,60 @@ const relayProbe = relayProbeBytes
       relayFallbackAvailable: bootstrapManifest.browserVerification?.relayFallbackAvailable === true,
       observedAt: bootstrapManifest.source?.observedAt,
       results: (bootstrapManifest.candidates || []).map(candidate => ({
-        ...candidate,
-        status: "PASS",
-        actualPeerId: candidate.peerId
+        ...candidate, status: "PASS", actualPeerId: candidate.peerId
       }))
     };
 const relayProbeSha256 = relayProbeBytes
   ? createHash("sha256").update(relayProbeBytes).digest("hex")
   : bootstrapManifest.source?.reportSha256;
-const verifiedRelayCandidates = (relayProbe.results || []).filter(candidate =>
+const verifiedRelayCandidates = directWebRTCMode ? [] : (relayProbe.results || []).filter(candidate =>
   candidate.status === "PASS" && candidate.actualPeerId === candidate.peerId &&
   candidate.relayServiceSupported === true && candidate.relayReservationEstablished === true && candidate.webrtcRelayAddressAvailable === true
 ).map(candidate => ({
-  peerId: candidate.peerId,
-  multiaddr: candidate.multiaddr,
-  transport: candidate.transport,
-  source: candidate.source || "same-run-live-relay-probe",
-  verificationStatus: "VERIFIED",
-  relayServiceSupported: true,
-  relayReservationEstablished: true,
-  webrtcRelayAddressAvailable: true
+  peerId: candidate.peerId, multiaddr: candidate.multiaddr, transport: candidate.transport,
+  source: candidate.source || "same-run-live-relay-probe", verificationStatus: "VERIFIED",
+  relayServiceSupported: true, relayReservationEstablished: true, webrtcRelayAddressAvailable: true
 }));
-if (relayProbe.result !== "PASS" || relayProbe.relayReservationEstablished !== true ||
-    relayProbe.webrtcRelayAddressAvailable !== true || relayProbe.relayFallbackAvailable !== true ||
-    !/^[a-f0-9]{64}$/.test(relayProbeSha256 || "") || !verifiedRelayCandidates.length) {
-  throw new Error("NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES");
+if (!directWebRTCMode) {
+  if (relayProbe.result !== "PASS" || relayProbe.relayReservationEstablished !== true ||
+      relayProbe.webrtcRelayAddressAvailable !== true || relayProbe.relayFallbackAvailable !== true ||
+      !/^[a-f0-9]{64}$/.test(relayProbeSha256 || "") || !verifiedRelayCandidates.length) {
+    throw new Error("NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES");
+  }
+  const probeObservedAt = Date.parse(relayProbe.observedAt);
+  const probeExpiresAt = relayProbeBytes
+    ? new Date(probeObservedAt + 24 * 60 * 60 * 1000).toISOString()
+    : bootstrapManifest.expiresAt;
+  if (!Number.isFinite(probeObservedAt) || Date.now() - probeObservedAt > 24 * 60 * 60 * 1000 ||
+      Date.now() >= Date.parse(probeExpiresAt)) throw new Error("LIBP2P_RELAY_PROBE_EVIDENCE_STALE");
 }
-const probeObservedAt = Date.parse(relayProbe.observedAt);
-const probeExpiresAt = relayProbeBytes
-  ? new Date(probeObservedAt + 24 * 60 * 60 * 1000).toISOString()
-  : bootstrapManifest.expiresAt;
-if (!Number.isFinite(probeObservedAt) || Date.now() - probeObservedAt > 24 * 60 * 60 * 1000 ||
-    Date.now() >= Date.parse(probeExpiresAt)) throw new Error("LIBP2P_RELAY_PROBE_EVIDENCE_STALE");
-const libp2pBootstrap = {
-  ...bootstrapManifest,
-  source: {
-    ...(bootstrapManifest.source || {}),
-    workflow: relayProbeBytes ? "same-run live Circuit Relay v2 probe" : "scheduled verified Circuit Relay v2 bootstrap",
-    runId: process.env.GITHUB_RUN_ID || bootstrapManifest.source?.runId || "scheduled-e2e",
-    commit: process.env.GITHUB_SHA || bootstrapManifest.source?.commit || "unknown",
-    reportSha256: relayProbeSha256,
-    observedAt: relayProbe.observedAt
-  },
-  expiresAt: probeExpiresAt,
-  browserVerified: true,
-  browserVerification: {
-    result: "PASS",
-    runId: process.env.GITHUB_RUN_ID || bootstrapManifest.browserVerification?.runId || "scheduled-e2e",
-    actualPeerId: verifiedRelayCandidates[0].peerId,
-    relayReservationEstablished: true,
-    webrtcRelayAddressAvailable: true,
-    relayFallbackAvailable: true,
-    discoveryOnly: true
-  },
-  candidates: verifiedRelayCandidates
-};
+const libp2pBootstrap = directWebRTCMode
+  ? {...bootstrapManifest, candidates: []}
+  : {
+      ...bootstrapManifest,
+      source: {
+        ...(bootstrapManifest.source || {}),
+        workflow: relayProbeBytes ? "same-run live Circuit Relay v2 probe" : "scheduled verified Circuit Relay v2 bootstrap",
+        runId: process.env.GITHUB_RUN_ID || bootstrapManifest.source?.runId || "scheduled-e2e",
+        commit: process.env.GITHUB_SHA || bootstrapManifest.source?.commit || "unknown",
+        reportSha256: relayProbeSha256,
+        observedAt: relayProbe.observedAt
+      },
+      expiresAt: relayProbeBytes
+        ? new Date(Date.parse(relayProbe.observedAt) + 24 * 60 * 60 * 1000).toISOString()
+        : bootstrapManifest.expiresAt,
+      browserVerified: true,
+      browserVerification: {
+        result: "PASS",
+        runId: process.env.GITHUB_RUN_ID || bootstrapManifest.browserVerification?.runId || "scheduled-e2e",
+        actualPeerId: verifiedRelayCandidates[0].peerId,
+        relayReservationEstablished: true,
+        webrtcRelayAddressAvailable: true,
+        relayFallbackAvailable: true,
+        discoveryOnly: true
+      },
+      candidates: verifiedRelayCandidates
+    };
 const artifactTransferSource = fs.readFileSync("web/p2p-artifact-transfer.js");
 const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script><script src='/libp2p-browser.bundle.js'></script><script src='/p2p-artifact-transfer.js'></script></body></html>";
 const server = http.createServer((request, response) => {
@@ -118,11 +118,13 @@ try {
   logs.push({type:"bundle-status", bundleStatus});
   console.log("BUNDLE_STATUS " + JSON.stringify(bundleStatus));
   if (!bundleStatus.libp2pRuntimeLoaded) throw new Error("LIBP2P_BROWSER_RUNTIME_BUNDLE_NOT_LOADED");
-  if (!Array.isArray(libp2pBootstrap.candidates) || !libp2pBootstrap.candidates.length) throw new Error("LIBP2P_RELAY_CANDIDATES_MISSING");
-  const probeObservedAt = Date.parse(relayProbe.observedAt);
-  if (!Number.isFinite(probeObservedAt) || Date.now() - probeObservedAt > 10 * 60 * 1000 ||
-      libp2pBootstrap.discoveryOnly !== true || libp2pBootstrap.enrollmentPerformed !== false) {
-    throw new Error("LIBP2P_RELAY_PROBE_EVIDENCE_STALE_OR_INVALID");
+  if (!directWebRTCMode) {
+    if (!Array.isArray(libp2pBootstrap.candidates) || !libp2pBootstrap.candidates.length) throw new Error("LIBP2P_RELAY_CANDIDATES_MISSING");
+    const probeObservedAt = Date.parse(relayProbe.observedAt);
+    if (!Number.isFinite(probeObservedAt) || Date.now() - probeObservedAt > 10 * 60 * 1000 ||
+        libp2pBootstrap.discoveryOnly !== true || libp2pBootstrap.enrollmentPerformed !== false) {
+      throw new Error("LIBP2P_RELAY_PROBE_EVIDENCE_STALE_OR_INVALID");
+    }
   }
   const started = await page.evaluate(async ({roomId, slot, libp2pCandidates}) => {
     const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
@@ -189,41 +191,54 @@ try {
     throw new Error("TIMEOUT_" + label + ":" + JSON.stringify(await page.evaluate(() => window.__events)));
   };
 
-  const localRelayReady = await waitFor(events =>
-    events.some(event => event.type === "status" && event.status.state === "LIBP2P_RELAY_RESERVATION_ESTABLISHED"),
-    "LOCAL_LIBP2P_CIRCUIT_RELAY_RESERVATION",
-    120000
-  );
   const authenticated = await waitFor(events =>
     events.some(event => event.type === "status" &&
-      ["PEER_AUTHENTICATED", "PEER_IDENTITY_AUTHENTICATED"].includes(event.status.state) &&
+      (directWebRTCMode
+        ? event.status.state === "PEER_AUTHENTICATED"
+        : ["PEER_AUTHENTICATED", "PEER_IDENTITY_AUTHENTICATED"].includes(event.status.state)) &&
       event.status.peerId !== started.peerId),
     "CROSS_RUNNER_SIGNED_IDENTITY_AUTHENTICATION",
     600000
   );
   const authEvent = authenticated.find(event =>
     event.type === "status" &&
-    ["PEER_AUTHENTICATED", "PEER_IDENTITY_AUTHENTICATED"].includes(event.status.state) &&
+    (directWebRTCMode
+      ? event.status.state === "PEER_AUTHENTICATED"
+      : ["PEER_AUTHENTICATED", "PEER_IDENTITY_AUTHENTICATED"].includes(event.status.state)) &&
     event.status.peerId !== started.peerId
   );
   const remotePeerId = authEvent.status.peerId;
-  const relayAuthenticated = await waitFor(events =>
-    events.some(event => event.type === "status" &&
-      event.status.state === "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED" &&
-      event.status.peerId === remotePeerId),
-    "CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION",
-    180000
-  );
-  await page.evaluate(remoteId => {
-    const direct = window.__node.peers.get(remoteId)?._iaoChannel;
-    if (direct && direct.readyState === "open") direct.close();
-  }, remotePeerId);
-  const localRelayReservation = localRelayReady.find(event => event.type === "status" &&
-    event.status.state === "LIBP2P_RELAY_RESERVATION_ESTABLISHED");
-  const remoteRelayDial = relayAuthenticated.find(event => event.type === "status" &&
-    event.status.state === "LIBP2P_CIRCUIT_RELAY_DIALED" && event.status.peerId === remotePeerId);
-  if (!localRelayReservation?.status?.libp2pPeerId || !remoteRelayDial?.status?.libp2pPeerId) {
-    throw new Error("LIBP2P_PEER_ID_BINDING_EVIDENCE_MISSING");
+  let relayAuthenticated = [];
+  let localRelayReservation = null;
+  let remoteRelayDial = null;
+  if (directWebRTCMode) {
+    const channelReady = await page.evaluate(remoteId => {
+      const channel = window.__node.peers.get(remoteId)?._iaoChannel;
+      return Boolean(channel && channel.readyState === "open");
+    }, remotePeerId);
+    if (!channelReady) throw new Error("DIRECT_WEBRTC_DATA_CHANNEL_NOT_OPEN");
+  } else {
+    const localRelayReady = await waitFor(events =>
+      events.some(event => event.type === "status" && event.status.state === "LIBP2P_RELAY_RESERVATION_ESTABLISHED"),
+      "LOCAL_LIBP2P_CIRCUIT_RELAY_RESERVATION", 120000
+    );
+    relayAuthenticated = await waitFor(events =>
+      events.some(event => event.type === "status" &&
+        event.status.state === "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED" &&
+        event.status.peerId === remotePeerId),
+      "CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION", 180000
+    );
+    await page.evaluate(remoteId => {
+      const direct = window.__node.peers.get(remoteId)?._iaoChannel;
+      if (direct && direct.readyState === "open") direct.close();
+    }, remotePeerId);
+    localRelayReservation = localRelayReady.find(event => event.type === "status" &&
+      event.status.state === "LIBP2P_RELAY_RESERVATION_ESTABLISHED");
+    const remoteRelayDial = relayAuthenticated.find(event => event.type === "status" &&
+      event.status.state === "LIBP2P_CIRCUIT_RELAY_DIALED" && event.status.peerId === remotePeerId);
+    if (!localRelayReservation?.status?.libp2pPeerId || !remoteRelayDial?.status?.libp2pPeerId) {
+      throw new Error("LIBP2P_PEER_ID_BINDING_EVIDENCE_MISSING");
+    }
   }
   const sent = await page.evaluate(() => window.__node.send({
     schema:"IAOGPT_CHAT_MESSAGE_V1",
@@ -236,8 +251,9 @@ try {
   );
   const received = receivedEvents.find(event => event.type === "message" && event.message.peerId === remotePeerId);
   if (!received?.message?.id) throw new Error("CROSS_RUNNER_MESSAGE_ID_MISSING");
-  if (sent.transport !== "libp2p-circuit-relay-v2") {
-    throw new Error("APPLICATION_MESSAGE_DID_NOT_USE_LIBP2P_RELAY:" + sent.transport);
+  const expectedApplicationTransport = directWebRTCMode ? "webrtc-datachannel" : "libp2p-circuit-relay-v2";
+  if (sent.transport !== expectedApplicationTransport) {
+    throw new Error("APPLICATION_MESSAGE_TRANSPORT_MISMATCH:" + sent.transport + ":expected:" + expectedApplicationTransport);
   }
 
   const membership = await page.evaluate(async remoteId => {
@@ -365,9 +381,12 @@ try {
     room,
     peerId:started.peerId,
     remotePeerId,
-    libp2pPeerId:localRelayReservation.status.libp2pPeerId,
-    remoteLibp2pPeerId:remoteRelayDial.status.libp2pPeerId,
+    transportMode:directWebRTCMode ? "webrtc-datachannel" : "libp2p-circuit-relay-v2",
+    libp2pPeerId:localRelayReservation?.status?.libp2pPeerId || null,
+    remoteLibp2pPeerId:directWebRTCMode ? null : (relayAuthenticated.find(event => event.type === "status" &&
+      event.status.state === "LIBP2P_CIRCUIT_RELAY_DIALED" && event.status.peerId === remotePeerId)?.status.libp2pPeerId || null),
     nostrRelayCount:started.result.nostrRelayCount,
+    signalingRelaysAccepted:started.result.nostrAcceptedRelays,
     acceptedRelays:started.result.nostrAcceptedRelays,
     globalDiscoveryActive:started.result.globalDiscoveryActive,
     mutualEd25519Authentication:true,
