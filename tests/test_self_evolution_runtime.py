@@ -169,3 +169,76 @@ def test_failed_repair_does_not_overwrite_candidate_changed_after_test_failure(t
             repair_id=staged["repair_id"],
         )
     assert target.read_text(encoding="utf-8") == "VALUE = 99\n"
+
+
+def test_infrastructure_failure_retains_candidate_without_rollback(tmp_path):
+    import hashlib
+
+    from omega.repair_stager import CodeRepairStager
+    from omega.self_evolution_runtime import _run_isolated_repair_with_rollback
+    from tools.isolated_repair_executor import IsolatedExecutionError
+
+    workspace = tmp_path / "repair-workspace"
+    target = workspace / "omega/tools/fix.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("VALUE = 1\\n", encoding="utf-8")
+    before = hashlib.sha256(target.read_bytes()).hexdigest()
+    stager = CodeRepairStager(workspace)
+    staged = stager.stage({"files": {
+        "omega/tools/fix.py": {
+            "expected_sha256": before,
+            "content": "VALUE = 2\\n",
+        }
+    }})
+
+    def unavailable_runner(**_kwargs):
+        raise IsolatedExecutionError("CONTAINER_EXECUTION_UNAVAILABLE:DockerException")
+
+    result = _run_isolated_repair_with_rollback(
+        runner=unavailable_runner,
+        repair_stager=stager,
+        repair_id=staged["repair_id"],
+    )
+
+    assert result["status"] == "ISOLATED_TESTS_UNAVAILABLE_RETAINED"
+    assert result["failure_category"] == "QUALIFICATION_INFRASTRUCTURE_UNAVAILABLE"
+    assert result["recovery"] == "CANDIDATE_RETAINED_FOR_RETRY"
+    assert result["activation"] == "NEVER_ACTIVATED"
+    assert target.read_text(encoding="utf-8") == "VALUE = 2\\n"
+    assert stager.validate(staged["repair_id"])["status"] == "STATIC_VALIDATION_PASSED"
+
+
+def test_unknown_isolated_failure_retains_candidate_for_review(tmp_path):
+    import hashlib
+
+    from omega.repair_stager import CodeRepairStager
+    from omega.self_evolution_runtime import _run_isolated_repair_with_rollback
+    from tools.isolated_repair_executor import IsolatedExecutionError
+
+    workspace = tmp_path / "repair-workspace"
+    target = workspace / "omega/tools/fix.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("VALUE = 1\\n", encoding="utf-8")
+    before = hashlib.sha256(target.read_bytes()).hexdigest()
+    stager = CodeRepairStager(workspace)
+    staged = stager.stage({"files": {
+        "omega/tools/fix.py": {
+            "expected_sha256": before,
+            "content": "VALUE = 2\\n",
+        }
+    }})
+
+    def unknown_runner(**_kwargs):
+        raise IsolatedExecutionError("UNEXPECTED_EXECUTOR_STATE")
+
+    result = _run_isolated_repair_with_rollback(
+        runner=unknown_runner,
+        repair_stager=stager,
+        repair_id=staged["repair_id"],
+    )
+
+    assert result["status"] == "ISOLATED_QUALIFICATION_BLOCKED_RETAINED"
+    assert result["failure_category"] == "QUALIFICATION_BLOCKED_UNCLASSIFIED"
+    assert result["recovery"] == "CANDIDATE_RETAINED_FOR_REVIEW"
+    assert result["activation"] == "NEVER_ACTIVATED"
+    assert target.read_text(encoding="utf-8") == "VALUE = 2\\n"
