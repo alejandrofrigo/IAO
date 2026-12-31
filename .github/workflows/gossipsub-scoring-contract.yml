@@ -2,14 +2,14 @@ name: GossipSub scoring contract
 
 on:
   pull_request:
-    branches: [main]
+    branches: ["**"]
     paths:
       - "omega/federation_gossipsub.py"
       - "tests/test_federation_gossipsub_scoring.py"
       - "pyproject.toml"
       - ".github/workflows/gossipsub-scoring-contract.yml"
   push:
-    branches: [main]
+    branches: ["**"]
     paths:
       - "omega/federation_gossipsub.py"
       - "tests/test_federation_gossipsub_scoring.py"
