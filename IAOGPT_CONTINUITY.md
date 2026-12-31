@@ -1543,3 +1543,8 @@ Keep PR #480 draft. Next hardening work should add a no-P2P-extra discovery regr
 
 ### Next exact action
 Poll every workflow run listed above for exact head `8a267364b12b736d2a50cb698f279c20812d5865`. Inspect any failure logs and correct failures in a new draft commit, then rerun. Add an explicit success-path regression if needed. Do not merge or activate without separate authorization; preserve main and scheduled cycles.
+
+### Validation checkpoint refresh — 2026-12-31T17:36Z
+- PR #481 exact-head checks still running: IAO CI `53009159047` (Python 3.12 and 3.13 full suites), container qualification `53009159097` (API/worker build and contract tests), GitHub execution node `53009159083` (API image build after unit/security and recovery tests), and peer distribution `53009159096` (Windows native peer build after distribution test success). No failure reported at this checkpoint.
+- Completed success: quality `53009159024`, mobile browser `53009159039`, self-review `53009159100`, Termux peer qualification `53009159125`, persistent worker contract `53009159017`, portable peer package `53009159121`, Pages build `53009159045`, persistent onion controller validation `53009159120`. Image publication, standalone deployment, Pages deploy, and Termux publish stages were skipped by workflow conditions; no deployment/publication is claimed.
+- Next: poll remaining exact-head runs to completion and inspect any failure logs. PR #481 stays draft; main remains unchanged.
