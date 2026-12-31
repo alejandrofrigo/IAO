@@ -101,3 +101,34 @@ This document records source-backed decisions and repository inspection. It does
 - WebRTC IP privacy RFC 8828: https://www.rfc-editor.org/rfc/rfc8828.html
 - Tor introduction: https://spec.torproject.org/rend-spec/introduction-protocol.html
 - Tor rendezvous: https://tpo.pages.torproject.net/core/torspec/rend-spec/rendezvous-protocol.html
+
+
+## 7. Follow-up research — pinned py-libp2p 0.8.3 and protocol negotiation
+
+A second source/code cross-check on 2026-12-31 produced a more actionable finding.
+
+### Dependency and GossipSub negotiation
+- IAOGPT's `pyproject.toml` pins the optional P2P extra to `libp2p==0.8.3`.
+- The current `FederationGossipBus` in `omega/federation_gossipsub.py` explicitly imports `PROTOCOL_ID_V11` and constructs `GossipSub(protocols=[PROTOCOL_ID_V11], ...)`. It enables peer exchange, strict message signing, bounded inbound RPC size, validators, adaptive gossip, spam protection, IP eclipse protection and a minimum mesh IP diversity of 3.
+- py-libp2p 0.8.3 release notes document GossipSub v1.3/v1.4 support, extensions, adaptive dissemination, P5-P7 peer scoring, rate limiting for IWANT/IHAVE/GRAFT, IP colocation tracking and configurable message-ID generators. The same release notes document GossipSub v1.3 Topic Observation, bounded per-peer outbound RPC queues, and DHT strict validation. Sources: https://py-libp2p.readthedocs.io/en/stable/release_notes.html and https://pypi.org/project/libp2p/
+- Therefore the dependency contains capabilities that the IAOGPT bus is not currently negotiating by explicitly advertising only v1.1. This does not prove the newer modes are compatible with the Rust peers or that every feature is safe to enable.
+
+**Decision:** retain v1.1 as the currently qualified wire protocol until an interoperability matrix proves otherwise. Build a separate opt-in experimental branch/test harness for v1.3/v1.4 (and any newer protocol modes) with Python↔Python and Python↔Rust negotiation, signed message validation, topic extension handling, peer-score behavior, fallback/downgrade and mixed-version network tests. Do not silently switch the production bus or alter defaults based only on library feature availability.
+
+### DHT record validation and subnet diversity
+- The py-libp2p 0.8.3 API exposes `KadDHT(..., strict_validation=False, max_peers_per_subnet=..., max_peers_per_subnet_table=...)`; strict validation rejects unregistered/non-namespaced records. Sources: https://py-libp2p.readthedocs.io/en/latest/libp2p.kad_dht.html and https://py-libp2p.readthedocs.io/en/latest/libp2p.records.html
+- Inspected IAOGPT discovery code constructs `KadDHT(host, DHTMode.CLIENT, enable_random_walk=True)` without explicitly enabling strict validation or subnet diversity limits.
+
+**Decision:** inventory every DHT key namespace and validator before considering strict validation. Add tests for all legitimate IAOGPT and IPFS namespace records, malformed/unknown namespaces, signed record preservation, and compatibility with Rust peers. Evaluate subnet caps against legitimate NAT/carrier-grade-NAT populations before setting a nonzero limit; diversity controls must reduce eclipse concentration without excluding honest operators behind shared networks.
+
+### New ordered tasks
+0. **Protocol feature matrix (first):** record the exact advertised protocol IDs and effective constructor parameters for the pinned package; add version-negotiation and downgrade/interoperability tests without changing defaults.
+1. **GossipSub v1.3/v1.4 experiment:** exercise extensions, topic observation, score gates, P5-P7, IP colocation and control-message rate limits on a separate opt-in harness.
+2. **DHT validator audit:** map all namespaces and record writers; test strict-validation compatibility before enabling it anywhere.
+3. **DHT diversity audit:** simulate eclipse/colocation and legitimate shared-NAT populations before choosing subnet caps.
+4. Continue retention evidence and CID/multihash work from the preceding plan.
+
+### Important protocol maturity caveat
+- The libp2p GossipSub v1.2 specification is marked Working Draft, so IDONTWANT must remain optional and negotiated only with compatible peers: https://github.com/libp2p/specs/blob/master/pubsub/gossipsub/gossipsub-v1.2.md
+- The v1.3 extensions control-message specification is marked Candidate Recommendation, not a universal mandatory baseline: https://github.com/libp2p/specs/blob/master/pubsub/gossipsub/gossipsub-v1.3.md
+- libp2p's security guidance explicitly notes that authenticated encrypted transport does not itself provide application authorization, and that Sybil/eclipse-style attacks remain possible: https://libp2p.io/docs/security-considerations
