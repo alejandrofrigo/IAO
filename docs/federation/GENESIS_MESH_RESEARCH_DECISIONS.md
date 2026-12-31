@@ -231,3 +231,35 @@ A second source/code cross-check on 2026-12-31 produced a more actionable findin
 - Exact pinned routing-table implementation: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/kad_dht/routing_table.py
 - py-libp2p release notes, subnet diversity: https://py-libp2p.readthedocs.io/en/stable/release_notes.html
 - py-libp2p release notes, WebRTC-Direct interop and GossipSub extension interop: https://py-libp2p.readthedocs.io/en/stable/release_notes.html
+
+
+## 11. Follow-up audit — effective scoring event paths in py-libp2p v0.8.3
+
+### Source-level call-path verification
+Inspected the exact v0.8.3 implementations of:
+- libp2p/pubsub/score.py
+- libp2p/pubsub/gossipsub.py
+- libp2p/pubsub/pubsub.py
+
+The audit distinguishes a scorer method existing from the runtime actually invoking it.
+
+- P1 time-in-mesh is updated through mesh join/leave paths.
+- P2 first-message delivery is invoked by Pubsub after a message passes signature and topic validation.
+- P4 invalid-message accounting is invoked by Pubsub when a registered topic validator raises ValidationError.
+- P3 mesh-message-delivery has a scorer method, but no call site was found in the pinned gossipsub.py or pubsub.py; do not count P3 delivery observations as active runtime evidence.
+- P5 behavior penalties have concrete call sites for IWANT spam, IHAVE spam, GRAFT flooding, duplicate/invalid extension-control behavior, message-rate abuse and equivocation. Extension-control penalties are not evidence of an active IAOGPT path while the wrapper advertises only GossipSub v1.1.
+- P7 peer-IP tracking is implemented in the router. Its score weight remains zero under IAOGPT's current default parameters. The separate min_mesh_diversity_ips=3 setting is a mesh-selection control and must not be conflated with P7 score weighting.
+- P6 remains inactive unless an application-specific score callback is supplied; IAOGPT supplies none.
+- The router calls publish/gossip/PX gates in message forwarding, gossip recipient selection and received PRUNE peer-exchange handling. Graylist threshold is used in score-based mesh health/pruning paths. With the current negative-infinity thresholds, these gates do not reject ordinary zero-score peers on reputation grounds.
+
+### Engineering decision
+1. Add regression tests that instantiate the actual IAOGPT wrapper and assert its effective pinned-library score parameters and advertised v1.1 protocol.
+2. Add synthetic, test-only ScoreParams cases proving each score input and gate can operate. These values are fixtures, not production recommendations.
+3. Keep the production wrapper unchanged until representative adversarial and honest-network tests establish safe topic-specific parameters. Include shared-IP/NAT false positives, reconnect/decay, temporary packet loss and recovery.
+4. Do not present P3 mesh-delivery scoring as active until a real runtime call path and integration test exist.
+5. Preserve the independent identity, signature, consent and membership boundaries; a score is never identity or consent.
+
+### Exact upstream sources
+- score.py: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/score.py
+- gossipsub.py: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/gossipsub.py
+- pubsub.py: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/pubsub/pubsub.py
