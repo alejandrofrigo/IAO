@@ -283,3 +283,9 @@ def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
     assert 'verificationStatus:"UNVERIFIED_SEED"' in chat
     assert 'connection.remotePeer.toString() !== candidate.peerId' in transport
     assert 'LIBP2P_CIRCUIT_RELAY_RESERVATION_UNAVAILABLE' in transport
+
+
+def test_browser_libp2p_v3_uses_the_connection_encrypters_option():
+    entry = (ROOT / "web" / "libp2p-browser-entry.mjs").read_text(encoding="utf-8")
+    assert "connectionEncrypters: [noise()]" in entry
+    assert "connectionEncryption:" not in entry
