@@ -1562,3 +1562,22 @@ Poll every workflow run listed above for exact head `8a267364b12b736d2a50cb698f2
 ### Next exact action
 
 Poll exact-head checks for PR #481 commit `4cae1ec54aeac13f7d08ed25672609a2543f37d8`. Confirm Python 3.12/3.13, container API contracts, quality, execution node and all other required workflows pass. Inspect any new failure logs. Keep PR #481 draft and main unchanged. After validation, continue autonomous repair-loop hardening (failure categorization, cooldown/deduplication, crash/restart and infrastructure-failure tests) without expanding mutation authority.
+
+
+## Exact-head validation refresh — PR #481 — 2026-12-31
+
+- Re-read this checkpoint from `ops/iaogpt-continuity`; source blob before this update: `4483594f002b6524e28bcab92fca436398a63ec8`.
+- Reconciled the repository's latest commit listing: current `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`. PR #481 remains open and draft: https://github.com/alejandrofrigo/IAO/pull/481. No merge or deployment.
+- Exact PR-triggered runs for head `4cae1ec54aeac13f7d08ed25672609a2543f37d8` now completed successfully:
+  - IAO CI `53009851914`: Python 3.12 and 3.13 jobs both success; complete test suite steps succeeded.
+  - Container qualification `53009851898`: Docker build and API contract jobs both success; five images built for qualification only, with no publication.
+  - GitHub execution node `53009851886`: all jobs success, including unit/security suite, supervised runtime/recovery, API and worker image builds, and evidence upload. This runner is ephemeral and is not persistent deployment.
+  - Quality gate `53009851851`, mobile browser `53009851885`, portable peer package `53009851912` test job, persistent onion controller validation `53009851861`, persistent worker contract `53009852018`, autonomous self-review `53009851889`, Pages build `53009851913`, and Termux peer qualification `53009851852`: success.
+  - Peer distribution `53009851892`: portable package test job succeeded; Windows native peer build job `164136646782` was still in progress at last poll. Termux publish job was skipped. Do not mark the complete peer-distribution workflow successful until the Windows build finishes.
+  - No deployment/publication was performed: container builds were qualification-only, Pages deploy was skipped, onion standalone deployment/OCI publication were skipped, and Termux publish was skipped.
+- The earlier failed-head runs `53009159047` and `53009159097` are superseded by the corrected exact head above; their stale test expectation was corrected in the single-file test commit `4cae1ec...`.
+- No mainline, runtime-policy, identity, consensus, scheduled workflow, or deployment changes were made by this validation refresh.
+
+### Next exact action
+
+Poll peer distribution run `53009851892` / Windows job `164136646782` to completion. If successful, inspect its artifact metadata and record the completed exact-head validation. Then continue repair-loop hardening on a separate draft branch: distinguish candidate-test failures from infrastructure failures, add cooldown/deduplication, and test crash/restart and concurrent/tampered rollback paths. Preserve `main`, all scheduled cycles, and existing activation gates; do not merge or deploy.
