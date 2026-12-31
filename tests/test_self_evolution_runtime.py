@@ -103,17 +103,17 @@ def test_failed_isolated_repair_is_automatically_rolled_back(tmp_path):
     workspace = tmp_path / "repair-workspace"
     target = workspace / "omega/tools/fix.py"
     target.parent.mkdir(parents=True)
-    target.write_text("VALUE = 1\\n", encoding="utf-8")
+    target.write_text("VALUE = 1\n", encoding="utf-8")
     before = hashlib.sha256(target.read_bytes()).hexdigest()
     stager = CodeRepairStager(workspace)
     staged = stager.stage({"files": {
         "omega/tools/fix.py": {
             "expected_sha256": before,
-            "content": "VALUE = 2\\n",
+            "content": "VALUE = 2\n",
         },
         "omega/tools/new_fix.py": {
             "expected_sha256": "",
-            "content": "VALUE = 3\\n",
+            "content": "VALUE = 3\n",
         },
     }})
 
@@ -131,7 +131,7 @@ def test_failed_isolated_repair_is_automatically_rolled_back(tmp_path):
     assert result["recovery"] == "STAGED_CANDIDATE_REVERTED"
     assert result["activation"] == "NEVER_ACTIVATED"
     assert result["rollback"]["status"] == "ROLLED_BACK"
-    assert target.read_text(encoding="utf-8") == "VALUE = 1\\n"
+    assert target.read_text(encoding="utf-8") == "VALUE = 1\n"
     assert not (workspace / "omega/tools/new_fix.py").exists()
 
 
@@ -146,18 +146,18 @@ def test_failed_repair_does_not_overwrite_candidate_changed_after_test_failure(t
     workspace = tmp_path / "repair-workspace"
     target = workspace / "omega/tools/fix.py"
     target.parent.mkdir(parents=True)
-    target.write_text("VALUE = 1\\n", encoding="utf-8")
+    target.write_text("VALUE = 1\n", encoding="utf-8")
     before = hashlib.sha256(target.read_bytes()).hexdigest()
     stager = CodeRepairStager(workspace)
     staged = stager.stage({"files": {
         "omega/tools/fix.py": {
             "expected_sha256": before,
-            "content": "VALUE = 2\\n",
+            "content": "VALUE = 2\n",
         }
     }})
 
     def tampered_runner(**_kwargs):
-        target.write_text("VALUE = 99\\n", encoding="utf-8")
+        target.write_text("VALUE = 99\n", encoding="utf-8")
         raise IsolatedExecutionError("ISOLATED_TESTS_FAILED:1")
 
     with pytest.raises(RepairRejected, match="ROLLBACK_TARGET_CHANGED"):
@@ -166,4 +166,4 @@ def test_failed_repair_does_not_overwrite_candidate_changed_after_test_failure(t
             repair_stager=stager,
             repair_id=staged["repair_id"],
         )
-    assert target.read_text(encoding="utf-8") == "VALUE = 99\\n"
+    assert target.read_text(encoding="utf-8") == "VALUE = 99\n"
