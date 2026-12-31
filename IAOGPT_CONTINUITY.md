@@ -847,3 +847,29 @@ The prior note incorrectly framed an operator-owned always-on host as the requir
 
 ### Next exact action
 Work directly on the browser-first federation path (#445) and its failed live A/B + mobile flows. Inspect the exact failure output/artifacts, fix the real handshake/transport or consent-state defect, and rerun those flows. The acceptance target is peers connecting from ordinary participating clients without a user-supplied always-on host, with signed bilateral admission, authenticated bidirectional application messages, opportunistic replicated state and successful rejoin/recovery. Keep discovery relays replaceable and do not let them carry application payloads or become authorities. Do not create another PR or a generic test gate instead of fixing this path. Report only verified operational behavior; do not describe ephemeral cross-runner tests as persistent global deployment.
+
+
+## Browser libp2p encryption correction — 2026-12-30
+
+### Verified live repository state
+- Current main baseline confirmed by PR #474 base: `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+- PR [#445](https://github.com/alejandrofrigo/IAO/pull/445) is still open/draft, based on older main SHA `a856e439fb3d79d74cd4020c16524b2a0a882083`, 571 commits, and GitHub currently reports it non-mergeable. Do not merge this stacked/stale PR as-is.
+- PR [#471](https://github.com/alejandrofrigo/IAO/pull/471) is open/draft, based on `debug/browser-relay-address-errors`, head `acbad6197fbd07972dc7d27a23342922aba6bb38`. Its browser libp2p entry already uses the correct `connectionEncrypters` option.
+
+### Concrete correction committed
+- Inspected PR #445 run [52566648367](https://github.com/alejandrofrigo/IAO/actions/runs/52566648367). Logs show the browser relay dial failing with `At least one protocol must be specified`.
+- Root cause in `web/libp2p-browser-entry.mjs`: libp2p `3.6.2` expects `connectionEncrypters`; the code used the obsolete `connectionEncryption` key, so no Noise encrypter was configured.
+- Corrected the key and added a regression assertion rejecting the obsolete option on PR #445's branch `fix/keep-app-payloads-off-nostr-relays-20261229`.
+- Commits: source `b0947772822da37ea30827f43def7921580272c8`; regression test `9f431824cafb316b381af1711faab413afeb2399`.
+- GitHub read-back verified source blob `9bf0dde51e949ac33b4b8e589d64ce36259b992b` contains `connectionEncrypters: [noise()]` and no `connectionEncryption:`; test blob `d26928c15f40086d5da8b9dc2e638afb4de81d1d` contains the regression test.
+- Exact-head push validations triggered: quality [52880117252](https://github.com/alejandrofrigo/IAO/actions/runs/52880117252), container [52880117266](https://github.com/alejandrofrigo/IAO/actions/runs/52880117266), CI [52880117283](https://github.com/alejandrofrigo/IAO/actions/runs/52880117283), mobile [52880117246](https://github.com/alejandrofrigo/IAO/actions/runs/52880117246). Mobile Chromium identity flow passed. Quality, container and CI were still running at the last refresh.
+- This exact correction is already present in PR #471's browser entry, so do not duplicate it there.
+
+### Remaining browser transport defect
+- PR #471 run [52814781563](https://github.com/alejandrofrigo/IAO/actions/runs/52814781563): relay candidate probe, local inference and same-runner Chromium A/B passed; both cross-runner peers and verifier failed.
+- Peer logs confirm both browser nodes start, discover one another, establish WebRTC identity authentication, establish Circuit Relay v2 reservations, and successfully dial the remote libp2p peer. The remaining failure is the application control stream, which resets with `The stream has been reset`; no valid cross-runner application exchange is accredited.
+- On PR #471 head, the registered `/iaogpt/federation/1.0.0` handler emitted no `LIBP2P_CONTROL_HANDLER_OPEN` event in either peer log. The next precise investigation is why the negotiated control stream is reset before the handler's first status event; inspect protocol registration/negotiation and stream-close error details. Do not change the already-correct encryption option or re-add positional handler arguments.
+- Keep PR #445 draft/non-mergeable and PR #471 draft. No production federation, durable remote replica, or source-loss recovery is proven.
+
+### Next action
+Inspect the exact libp2p v3.6.2 incoming control-stream lifecycle on PR #471, add the smallest targeted regression/E2E correction for the missing handler invocation or stream reset, and rerun the existing cross-runner browser test. Preserve mainline cycles and keep all discovery/signaling services replaceable.
