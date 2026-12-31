@@ -1509,3 +1509,23 @@ Next: poll the remaining exact-head container/quality/execution-node/IAO CI runs
 
 ### Next exact action
 Poll exact-head runs `53008055167`, `53008055204`, and `53008055192`. Inspect full logs for any failure. Confirm the no-libp2p test discovery is skipped cleanly by the general suite and that the dedicated P2P workflow remains 6/6. Keep PR #480 draft and do not merge to main.
+
+## Exact-head full validation completed after optional-import fix — 2026-12-31T17:30Z
+
+PR #480 head `9730632539886e899e73e2ab1bc600f7cbacd1bf` has now completed every associated pull-request workflow successfully:
+- IAO CI `53008055167`: Python 3.12 and 3.13 both success. Full suite on Python 3.12: `1698 passed, 15 skipped, 1 warning in 152.81s`; Python 3.13: `1698 passed, 15 skipped, 1 warning in 127.68s`. The prior module import error is gone; unittest/pytest discovery handles the optional libp2p tests without the P2P extra.
+- Dedicated GossipSub scoring contract `53008055588`: success, six tests passed; py-libp2p 0.8.3 installed; pip check, Ruff and py_compile passed. One upstream websockets legacy deprecation warning.
+- Quality gate `53008055175`: success.
+- Execution node `53008055204`: success. Unit/security tests, supervised runtime, HTTP checks, recovery, API image build, worker image build, and evidence upload all succeeded. Artifact `18346399079`, `iaogpt-github-node-53008055204`; this is a GitHub-hosted ephemeral runner, not persistent/global deployment.
+- Container qualification `53008055192`: API contract tests and all five container builds plus compose/process-boundary checks succeeded. Builds were qualification-only, no image publication.
+- Other exact-head workflows: persistent worker `53008055172`, portable peer package `53008055162`, Pages `53008055207`, persistent onion controller `53008055188`, autonomous self-review `53008055153`, mobile browser `53008055202` all success.
+- All 11 PR #480 workflow runs for this exact head concluded `success`; no failed or pending run remains.
+
+### Safety and scope
+- PR #480 remains draft/open/unmerged. Main remains exactly `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+- This validates the test correction and repository test/build contracts at this PR head. It does not prove a global P2P federation, permanent runtime, persistent onion service, external peer enrollment, or zero future defects.
+- No production source, GossipSub scoring weight, protocol version, scheduled workflow, deployment target, or paid service was changed. No container image was published.
+- Remaining known design caveat remains: py-libp2p v0.8.3 single-topic publish/gossip score-gate asymmetry; IAOGPT uses zero score weights, and no production reputation values should be enabled until this is fixed/retested against NAT/shared-IP and adversarial scenarios.
+
+### Next exact action
+Keep PR #480 draft. Next hardening work should add a no-P2P-extra discovery regression assertion to make the skip contract explicit, then broaden tests for actual GossipSub message paths, replay/restart behavior, mixed-version interoperability, shared-NAT fairness and adversarial peer behavior. Keep production defaults unchanged until the upstream score-gate gap is resolved; do not merge without explicit authorization.
