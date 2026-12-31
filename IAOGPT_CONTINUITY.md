@@ -1135,3 +1135,25 @@ Poll exact-head workflows for `94c60f1878aab1d19e96b3053a2884c56b228687`; confir
 
 ### First next action
 Inspect the native runtime's libp2p dependency versions, transport/service wiring and existing DCUtR support; compare upstream compatibility and implement a minimal, separately gated native DCUtR integration only if supported by the current dependency set. Keep PR #475 draft until its intended review/merge gates are satisfied. Do not change main or weaken stale-relay protections.
+
+
+## Genesis Mesh resumption — native DCUtR implementation audit — 2026-12-31T14:18:26.440Z
+
+### Live state reconciliation
+- Live `main` HEAD: `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36` (Genesis Solo zero-peer initialization; parent `484aaee3b343cd963682174ae67ed6c23c57ada8`). No changes were made to `main` in this inspection.
+- Continuity branch before this checkpoint: `378c5b04dd0da335d700dc841cd4db2e6e3a4f9e`; current file blob fetched successfully before update.
+- PR #475 remains draft/open/unmerged at head `94c60f1878aab1d19e96b3053a2884c56b228687`. Exact-head PR workflows all completed successfully: quality gate 52978753595, persistent worker contract 52978753684, mobile browser 52978753603, browser federation 52978753612, Python CI 52978753580, container qualification 52978753714. The optional relay-candidate diagnostic inside browser federation still failed closed on expired/unverified bootstrap candidates; the direct WebRTC A/B path and verifier passed. No merge performed.
+
+### Native DCUtR audit — implementation already exists; live traversal still unproven
+- Python dependency is pinned to `libp2p==0.8.3` in `pyproject.toml` optional `p2p` extra. `omega/libp2p_nat_traversal.py` constructs `DCUtRProtocol(host)`, includes it in `NATTraversalRuntime.services`, and the persistent node startup in `tools/iao_libp2p_federation_node.py` starts every service with `background_trio_service`. The upstream py-libp2p v0.8.3 source confirms `DCUtRProtocol.run()` registers `/libp2p/dcutr` and starts an automatic drive loop for relayed connections. Source: https://raw.githubusercontent.com/libp2p/py-libp2p/v0.8.3/libp2p/relay/circuit_v2/dcutr.py.
+- Rust dependency is `libp2p 0.56` with `dcutr` feature enabled. `mobile/rust/edge-core/src/host.rs` composes `dcutr::Behaviour::new(local_peer_id)` into `EdgeBehaviour` and starts the Swarm with QUIC/TCP, relay client, AutoNAT and persistent Kademlia store.
+- Consent boundaries remain separate: NAT traversal and relays are connectivity aids only; neither DCUtR nor transport authentication grants IAOGPT membership, storage or compute capability. Relay HOP remains a separate explicit opt-in.
+- Gap found: repository Python tests in `tests/test_libp2p_nat_traversal.py` mostly use a fake DCUtR object; they verify service wiring indirectly but do not exercise a real relay-assisted direct-connection upgrade. Rust Swarm has DCUtR behaviour enabled, but no observed run in this inspection proves NAT hole punching across real networks. Do not report DCUtR as operational merely because the behaviour/service is configured.
+- Upstream references: https://libp2p.io/docs/dcutr ; https://py-libp2p.readthedocs.io/en/stable/release_notes.html ; https://github.com/libp2p/specs/blob/master/relay/DCUtR.md.
+
+### Files inspected; no product source changed
+- `pyproject.toml`, `mobile/rust/edge-core/Cargo.toml`, `omega/libp2p_nat_traversal.py`, `omega/libp2p_discovery.py`, `tools/iao_libp2p_federation_node.py`, `mobile/rust/edge-core/src/host.rs`, `mobile/rust/edge-core/src/dht_record_store.rs`, `mobile/rust/edge-core/src/shard_store.rs`, and `tests/test_libp2p_nat_traversal.py`.
+- No code, PR, mainline workflow or runtime configuration changed in this inspection. Existing cycles were left untouched.
+
+### First next engineering action
+Build an isolated, loopback-only three-node py-libp2p integration test (one explicitly opted-in relay service plus two NAT-traversal clients) against the pinned 0.8.3 API. Verify both clients establish the relayed path, DCUtR runs automatically, the connection transitions to a direct transport when the local topology permits, and a signed IAOGPT application message still verifies end-to-end. Capture explicit direct-vs-relayed evidence and keep failure/fallback visible. Add a corresponding Rust test only after confirming the 0.56 event/API shape. Do not weaken identity, consent, stale-candidate, or relay resource controls; keep PR #475 draft and preserve mainline workflows.
