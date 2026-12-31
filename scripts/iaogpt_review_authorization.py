@@ -38,7 +38,9 @@ def authorization_record() -> dict[str, object]:
         },
         "github_review_approval": "NOT_SUBMITTED_AUTOMATED_CI_POLICY_ONLY",
         "github_merge_action": "NOT_REQUESTED_BY_WORKFLOW",
-        "repository_branch_protection_remains_enforced": True,
+        # This read-only workflow has no administration permission and cannot
+        # inspect repository branch-protection settings. Never hardcode a claim.
+        "repository_branch_protection_status": "NOT_VERIFIED_BY_READ_ONLY_WORKFLOW",
         "decentralized_peer_review_claimed": False,
         "required_external_api_provider": None,
         "pull_request_event": is_pull_request,
