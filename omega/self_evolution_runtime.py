@@ -122,17 +122,42 @@ def _run_isolated_repair_with_rollback(
     try:
         return runner(repair_id=repair_id, **runner_kwargs)
     except IsolatedExecutionError as exc:
-        rollback = repair_stager.rollback(repair_id)
         reason = str(exc).split(":", 1)[0]
         if not reason or not reason.replace("_", "").isalnum():
             reason = "ISOLATED_EXECUTION_FAILED"
+
+        # A failing candidate is safe to revert. An unavailable test container
+        # is not evidence that the candidate is defective: retain it in
+        # quarantine so transient infrastructure faults cannot erase work.
+        if reason == "ISOLATED_TESTS_FAILED":
+            rollback = repair_stager.rollback(repair_id)
+            return {
+                "status": "ISOLATED_TESTS_FAILED_ROLLED_BACK",
+                "repair_id": repair_id,
+                "failure_code": reason[:80],
+                "failure_category": "CANDIDATE_QUALIFICATION_FAILED",
+                "recovery": "STAGED_CANDIDATE_REVERTED",
+                "activation": "NEVER_ACTIVATED",
+                "rollback": rollback,
+            }
+
+        if reason == "CONTAINER_EXECUTION_UNAVAILABLE":
+            return {
+                "status": "ISOLATED_TESTS_UNAVAILABLE_RETAINED",
+                "repair_id": repair_id,
+                "failure_code": reason[:80],
+                "failure_category": "QUALIFICATION_INFRASTRUCTURE_UNAVAILABLE",
+                "recovery": "CANDIDATE_RETAINED_FOR_RETRY",
+                "activation": "NEVER_ACTIVATED",
+            }
+
         return {
-            "status": "ISOLATED_TESTS_FAILED_ROLLED_BACK",
+            "status": "ISOLATED_QUALIFICATION_BLOCKED_RETAINED",
             "repair_id": repair_id,
             "failure_code": reason[:80],
-            "recovery": "STAGED_CANDIDATE_REVERTED",
+            "failure_category": "QUALIFICATION_BLOCKED_UNCLASSIFIED",
+            "recovery": "CANDIDATE_RETAINED_FOR_REVIEW",
             "activation": "NEVER_ACTIVATED",
-            "rollback": rollback,
         }
 
 
