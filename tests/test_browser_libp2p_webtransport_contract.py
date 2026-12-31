@@ -147,13 +147,15 @@ def test_probe_rejects_expired_or_unbound_relay_candidates_before_network_dial()
     assert "Date.now()<Date.parse(manifest.expiresAt)" in app
 
 
-def test_cross_runner_evidence_binds_distinct_libp2p_peer_ids_to_app_peers():
+def test_cross_runner_evidence_binds_transport_specific_peer_identity():
     e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
     verifier = (ROOT / "tests" / "verify-browser-nostr-artifacts.mjs").read_text(encoding="utf-8")
-    assert "libp2pPeerId:localRelayReservation.status.libp2pPeerId" in e2e
-    assert "remoteLibp2pPeerId:remoteRelayDial.status.libp2pPeerId" in e2e
+    assert 'process.env.IAO_NOSTR_E2E_TRANSPORT === "webrtc-datachannel"' in e2e
+    assert "libp2pPeerId:localRelayReservation?.status?.libp2pPeerId || null" in e2e
+    assert "remoteLibp2pPeerId:directWebRTCMode ? null" in e2e
     assert "libp2p_peer_ids_not_distinct" in verifier
     assert "libp2p_peer_id_binding_mismatch" in verifier
+    assert "direct_webrtc_application_transport_missing" in verifier
 
 
 def test_cross_runner_relay_probe_emits_live_diagnostics_and_fails_fast_on_no_reservation():
@@ -225,17 +227,20 @@ def test_existing_pr_workflow_runs_live_public_relay_candidate_probe():
     assert '"verificationStatus": "VERIFIED"' in refresh
 
 
-def test_cross_runner_e2e_uses_freshly_probed_verified_relay_candidates():
+def test_cross_runner_e2e_separates_direct_webrtc_from_verified_relay_mode():
     e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
     workflow = (ROOT / ".github" / "workflows" / "browser-federation-e2e.yml").read_text(encoding="utf-8")
     app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
-    assert 'artifacts/browser-libp2p/summary.json' in e2e
+    assert 'process.env.IAO_NOSTR_E2E_TRANSPORT === "webrtc-datachannel"' in e2e
+    assert "if (!directWebRTCMode)" in e2e
     assert "NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES" in e2e
     assert "relayProbe.webrtcRelayAddressAvailable !== true" in e2e
     assert "candidate.webrtcRelayAddressAvailable === true" in e2e
     assert "relayProbe.relayFallbackAvailable !== true" in e2e
-    assert "needs: relay-candidate-probe" in workflow
-    assert "actions/download-artifact@" in workflow
+    assert "IAO_NOSTR_E2E_TRANSPORT: webrtc-datachannel" in workflow
+    assert "needs: relay-candidate-probe" not in workflow
+    assert "actions/download-artifact@" not in workflow
+    assert "continue-on-error: true" in workflow
     assert 'candidate.verificationStatus==="VERIFIED"' in app
 
 
@@ -255,13 +260,14 @@ def test_live_relay_probe_emits_timestamp_for_same_run_peer_evidence():
     assert "Date.parse(relayProbe.observedAt)" in peer
 
 
-def test_cross_runner_peer_manifest_is_rebuilt_from_same_run_relay_probe():
+def test_relay_mode_rebuilds_candidate_manifest_from_fresh_same_run_probe():
     e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
     assert 'createHash("sha256")' in e2e
     assert 'workflow: relayProbeBytes ? "same-run live Circuit Relay v2 probe"' in e2e
     assert 'reportSha256: relayProbeSha256' in e2e
-    assert 'new Date(probeObservedAt + 24 * 60 * 60 * 1000).toISOString()' in e2e
-    assert "expiresAt: probeExpiresAt" in e2e
+    assert 'new Date(Date.parse(relayProbe.observedAt) + 24 * 60 * 60 * 1000).toISOString()' in e2e
+    assert "LIBP2P_RELAY_PROBE_EVIDENCE_STALE" in e2e
+    assert 'const libp2pBootstrap = directWebRTCMode' in e2e
 
 
 def test_scheduled_global_federation_e2e_can_use_only_verified_bootstrap_manifest():
