@@ -881,3 +881,26 @@ Inspect the exact libp2p v3.6.2 incoming control-stream lifecycle on PR #471, ad
 - Python CI [52880117283](https://github.com/alejandrofrigo/IAO/actions/runs/52880117283): still in progress at refresh.
 - Container/API qualification [52880117266](https://github.com/alejandrofrigo/IAO/actions/runs/52880117266): both jobs still in progress at refresh.
 - These passes validate the regression guard and mobile identity flow; they do not prove that the browser P2P application stream now works. Refresh the same runs before reporting final validation.
+
+
+## Scheduled continuation — 2026-12-31T07:39Z
+
+### Live reconciliation
+- Live main HEAD remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36` (Genesis Solo zero-peer initialization). No mainline write was made in this run.
+- PR #474 remains open/draft at `9cbb444f255fbb90752a91c6b5f020b46b5621ec`. Exact-head CI, quality gate, mobile browser and container qualification runs all completed successfully: [52877128226](https://github.com/alejandrofrigo/IAO/actions/runs/52877128226), [52877128497](https://github.com/alejandrofrigo/IAO/actions/runs/52877128497), [52877128127](https://github.com/alejandrofrigo/IAO/actions/runs/52877128127), [52877128144](https://github.com/alejandrofrigo/IAO/actions/runs/52877128144). This validates the launcher changes, not persistent runtime or global mesh. No merge performed.
+- PR #471 remains open/draft at `acbad6197fbd07972dc7d27a23342922aba6bb38`. Its cross-runner run [52814781563](https://github.com/alejandrofrigo/IAO/actions/runs/52814781563) had relay probe, local inference and same-runner Chromium A/B pass, but both independent peer jobs failed. Both peers logged `LIBP2P_RELAY_DIALED` followed by `PEER_MESSAGE_REJECTED: The stream has been reset`; neither log contains `LIBP2P_CONTROL_HANDLER_OPEN` although both show `LIBP2P_CONTROL_HANDLER_REGISTERED`. The run therefore proves neither libp2p application authentication nor cross-runner federation.
+
+### New diagnostic PR
+- Created draft PR #475: https://github.com/alejandrofrigo/IAO/pull/475, branch `debug/libp2p-handler-invocation-20261231`, based on PR #471 head.
+- Commits: `b5a640d71da48fc76eca66cf01f88e2edc60bf4b` (runtime handler context and negotiated stream diagnostics) and `b2fd7e507fa3b617316ca51a38a738f940aebad3` (regression contract).
+- Paths: `web/hostless-federation.js`; `tests/test_browser_libp2p_webtransport_contract.py`.
+- Change is diagnostic only: it records handler invocation/context keys before dereferencing stream/connection and records negotiated stream protocol/direction/read state after `dialProtocol`. Invalid handler context fails closed. No transport fallback, membership, capability or deployment changes.
+- Exact-head validation has started: mobile [52924843631](https://github.com/alejandrofrigo/IAO/actions/runs/52924843631) in progress; quality [52924843626](https://github.com/alejandrofrigo/IAO/actions/runs/52924843626), CI [52924843616](https://github.com/alejandrofrigo/IAO/actions/runs/52924843616), and container [52924843596](https://github.com/alejandrofrigo/IAO/actions/runs/52924843596) queued at refresh. No results claimed yet.
+
+### Runtime and architecture status
+- Genesis Solo remains the no-peer local origin; no bootstrap peer is bundled and network capability scopes remain explicit opt-ins.
+- Browser P2P failure remains the concrete integration blocker. No independent durable peer, remote replica, or source-loss recovery is accredited.
+- Persistent 24/7 execution is not demonstrated. GitHub-hosted jobs are ephemeral; Docker restart policy/healthcheck support can help on a participant-authorized machine but cannot supply or prove such a machine. Do not treat a user-owned always-on host as a mandatory Genesis Mesh architecture dependency; participant-operated peers may be opportunistic, with their own lifecycle and recovery.
+
+### Next exact action
+Refresh PR #475 exact-head runs. If any fail, inspect failed job logs and fix only the observed cause. Then rerun the existing independent browser peer test on the corrected head. The decisive diagnostic is whether `LIBP2P_CONTROL_HANDLER_INVOKED` appears and what context keys are passed; distinguish handler context/API mismatch from stream negotiation/relay reset. Keep all PRs draft and main unchanged. Do not claim federation, durable replication or production until signed bilateral application exchange and recovery are demonstrated.
