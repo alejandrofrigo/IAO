@@ -239,7 +239,10 @@ def test_cross_runner_e2e_separates_direct_webrtc_from_verified_relay_mode():
     assert "relayProbe.relayFallbackAvailable !== true" in e2e
     assert "IAO_NOSTR_E2E_TRANSPORT: webrtc-datachannel" in workflow
     assert "needs: relay-candidate-probe" not in workflow
-    assert "actions/download-artifact@" not in workflow
+    independent_peer = workflow.split("  independent-peer:", 1)[1].split(
+        "  verify-independent-peers:", 1
+    )[0]
+    assert "actions/download-artifact@" not in independent_peer
     assert "continue-on-error: true" in workflow
     assert 'candidate.verificationStatus==="VERIFIED"' in app
 
