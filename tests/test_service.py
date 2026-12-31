@@ -726,9 +726,10 @@ class AuthTests(Base):
             serialization.PublicFormat.SubjectPublicKeyInfo,
         ).decode("ascii")
         identity = authority.bootstrap(bootstrap_code, public)
-        headers_a = self.tok("authenticated-session-A")
-        headers_a_alt = self.tok("authenticated-session-A", scopes=[])
-        headers_b = self.tok("authenticated-session-B")
+        operator_subject = "operator:" + identity["identity_id"]
+        headers_a = self.tok(operator_subject)
+        headers_a_alt = self.tok(operator_subject, scopes=[])
+        headers_b = self.tok("operator:" + "b" * 32)
 
         guest = self.call("POST", "/v1/public/session", {}, {})
         guest_headers = {"authorization": "Bearer " + guest[1]["access_token"]}
@@ -736,6 +737,15 @@ class AuthTests(Base):
             self.call("POST", "/v1/operator/session/challenge", guest_headers, {})[0],
             403,
         )
+
+        unbound_status, unbound = self.call(
+            "GET", "/v1/operator/session/status", headers_a,
+        )
+        self.assertEqual(unbound_status, 200)
+        self.assertFalse(unbound["associated"])
+        self.assertEqual(unbound["authority"], "UNBOUND_READ_ONLY")
+        protected = self.call("GET", "/v1/me", headers_a)
+        self.assertEqual((protected[0], protected[1]["error"]), (401, "OPERATOR_SESSION_REVOKED"))
 
         status, challenge = self.call(
             "POST", "/v1/operator/session/challenge", headers_a, {}
@@ -774,10 +784,12 @@ class AuthTests(Base):
             self.call("GET", "/v1/operator/session/status", headers_a)[1]["associated"],
             True,
         )
-        self.assertEqual(
-            self.call("GET", "/v1/operator/session/status", headers_b)[1]["associated"],
-            False,
-        )
+        other_status = self.call("GET", "/v1/operator/session/status", headers_b)
+        self.assertEqual(other_status[0], 200)
+        self.assertFalse(other_status[1]["associated"])
+        self.assertEqual(other_status[1]["authority"], "UNBOUND_READ_ONLY")
+        other_protected = self.call("GET", "/v1/me", headers_b)
+        self.assertEqual((other_protected[0], other_protected[1]["error"]), (401, "OPERATOR_SESSION_REVOKED"))
         replay = self.call("POST", "/v1/operator/session/bind", headers_a, body)
         self.assertEqual((replay[0], replay[1]["error"]), (409, "SESSION_CHALLENGE_REPLAYED"))
         self.assertEqual(bound[1]["authority"], "IDENTITY_BOUND_READ_ONLY")
