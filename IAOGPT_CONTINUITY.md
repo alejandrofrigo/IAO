@@ -1303,3 +1303,37 @@ Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, ins
 - PR #478 remains draft/open/unmerged at exact head `1c26d144d03a46d21e7cd5b218fb586de9376685`; base is still main `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
 - Current check state: quality gate [52992733672](https://github.com/alejandrofrigo/IAO/actions/runs/52992733672) in progress; mobile browser [52992733639](https://github.com/alejandrofrigo/IAO/actions/runs/52992733639) in progress; container qualification [52992733673](https://github.com/alejandrofrigo/IAO/actions/runs/52992733673) queued; IAO CI [52992733752](https://github.com/alejandrofrigo/IAO/actions/runs/52992733752) pending. No pass is claimed.
 - Next: poll these exact runs and inspect test logs; keep PR draft and main unchanged.
+
+
+## External Genesis Mesh protocol research integrated — 2026-12-31T15:47Z
+
+### Research coverage and source-backed decisions
+- Broad research reviewed primary documentation/specifications for the separate Genesis Mesh project, libp2p Kademlia DHT, GossipSub v1.1, DCUtR/hole punching, WebRTC/ICE privacy, IPFS CIDs/Bitswap/persistence, W3C DID Core, UCAN, MLS RFC 9750 and Tor introduction/rendezvous.
+- Important naming distinction: the separate public Genesis Mesh project documents an online Network Authority for enrollment/certificate issuance/revocation distribution. That architecture is not adopted; IAOGPT retains self-certifying local Ed25519 Genesis and bilateral admission without a required authority.
+- Repository mapping confirmed:
+  - Python daemon has separate `/ipfs` discovery and `/iaogpt` application DHT namespaces and durable signed-record storage.
+  - `omega/federation_gossipsub.py` already configures GossipSub v1.1, strict signing, bounded/validated messages, expiry, persistent replay journal, degree 6 / low 4 / high 12, peer exchange, adaptive gossip, spam protection, eclipse protection and minimum mesh IP diversity 3.
+  - The wrapper does not explicitly set every v1.1 peer-score/outbound quota/backoff parameter; audit effective pinned-library behavior before claiming those controls are active.
+  - NAT traversal and relay HOP are separate from trust/admission; relay HOP requires local opt-in. Tor is an optional onion route, not a direct path.
+  - Replication already uses encrypted shards, signed receipts and source-loss recovery tests. Future evidence must distinguish receipt, current re-fetch/hash success and retention lease.
+  - Rust edge-core uses Kademlia, Noise, AutoNAT, relay client and DCUtR. Rust host does not currently declare a GossipSub feature in its Cargo feature list; existing GossipSub is in the Python daemon. Do not add a duplicate Rust gossip plane without a concrete interoperability need.
+- Content-addressed CID/multihash compatibility, adversarial GossipSub tests, stronger retention evidence, browser ICE privacy, optional UCAN and future MLS group messaging are recorded as ordered research-backed engineering candidates. IPFS gateways/pinning services, central DID resolvers, online authorities and relays remain non-mandatory.
+
+### Research artifact
+- Created draft PR #479: https://github.com/alejandrofrigo/IAO/pull/479
+- Branch: `docs/genesis-mesh-research-decisions-20261231`
+- Exact head: `9602dafcafb56cc4d838c8fedb5f6e341ef6e94a`
+- Adds `docs/federation/GENESIS_MESH_RESEARCH_DECISIONS.md` (104 lines), mapping sources to inspected IAOGPT modules and ordered engineering work.
+- Verified the file on the branch (blob `54249bf0d7c9b0fae87c4f72780e19e7d8631df5`). PR #479 is open/draft/unmerged; documentation only.
+
+### PR #478 current validation
+- Exact head remains `1c26d144d03a46d21e7cd5b218fb586de9376685`.
+- Quality gate [52992733672](https://github.com/alejandrofrigo/IAO/actions/runs/52992733672), mobile browser [52992733639](https://github.com/alejandrofrigo/IAO/actions/runs/52992733639) and container qualification [52992733673](https://github.com/alejandrofrigo/IAO/actions/runs/52992733673) completed success.
+- IAO CI [52992733752](https://github.com/alejandrofrigo/IAO/actions/runs/52992733752) was still in progress on Python 3.12 and 3.13 at the last poll. Do not call PR #478 fully validated until both jobs complete.
+- PR #478 remains draft/open/unmerged; main remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+
+### Next execution
+1. Poll Python 3.12/3.13 jobs for PR #478 exact head and inspect failures if any.
+2. For PR #479, run documentation/quality checks and keep draft.
+3. Begin the first implementation task from the research plan: audit effective GossipSub peer scoring, outbound quotas, backoff and peer-exchange validation in the exact pinned py-libp2p dependency. Add tests before changing runtime defaults.
+4. Preserve existing scheduled workflows; no changes to main or schedule triggers.
