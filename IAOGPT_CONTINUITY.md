@@ -724,3 +724,19 @@ Refresh the remaining exact-head PR #472 checks and inspect the native Linux ser
 - Result remains `BOOTSTRAP_UNAVAILABLE` / `NO_PEER_PATH`: no bootstrap attempt, zero routing peers, zero authenticated unique peers, zero connection probes, zero admitted peers, zero persisted new peers, zero relay candidates/reservations. NAT traversal services started (3/3), but AutoNAT is unknown and relay discovery has no candidates.
 - Manifest binds report SHA-256 `98cfcaa13f45f1243daec8baafd1329cbeabba9315a05799679a6ee3fa24e6a9` to workflow run `52827555499` and merge ref commit `bd76b99d8ca12dbe79804854dd4b18344c891029`.
 - This proves the discovery path currently has no route into the public network in the tested environment. It does not prove that the peer daemon cannot connect when given a valid, reachable operator-supplied multiaddr.
+
+
+## Genesis Mesh validation correction — 2026-12-31T00:17Z
+
+### Live reconciliation
+
+- `main` remains `484aaee3b343cd963682174ae67ed6c23c57ada8`; no mainline writes or merges were made.
+- PR [#472](https://github.com/alejandrofrigo/IAO/pull/472) remains open/draft/unmerged at exact head `49f68131a3125d3bb5af11b3344e1f32648dffc7`. Its 16 pull-request workflow runs on that exact head have all completed successfully, including CI, quality, container, browser/mobile, native transport, Termux, public discovery, package, and GitHub execution-node checks. The public-discovery artifact remains `BOOTSTRAP_UNAVAILABLE` with zero authenticated/admitted/persisted peers; successful CI is not mesh operation.
+- PR [#473](https://github.com/alejandrofrigo/IAO/pull/473) remains open/draft/unmerged, stacked on #472. Its prior exact-head validation at `0965d6ff2f00f9e6ae82ebd6ea4d2b1e0e87e6bb` failed CI and container tests because two legacy tests still asserted implicit local federation consent. The failure was a stale test contract, not a reason to reintroduce implicit consent. The logs also reported repository-wide legacy Ruff debt in a continue-on-error reporting step; it was not the pytest job's failure cause.
+- Corrected `tests/test_autonomous_mesh_bootstrap.py` and `tests/test_peer_runtime_contract.py` on the PR #473 branch. New exact head is `49c14b8788c26a2a3b79f7d20b774815a758fa16`; changed test blob SHAs: `8cad95e333d97f48b8192e6b0a85877f01cce17f` and `3af09c739cd58d1979fb243f5899238dcf50deeb`. The tests now assert default-deny consent and explicit `--consent` for network startup. GitHub has started 12 check runs for this exact head; two contract checks succeeded and the remaining ten were in progress at the last refresh.
+- Code inspection confirmed `tools/start_iaogpt_mesh.py` passes operator-supplied `--bootstrap-peer` routes through `configure_bootstrap_peers`; `tools/iao_libp2p_federation_node.py` reads `IAO_LIBP2P_BOOTSTRAP_PEERS`, validates them, and dials them when no persisted independent peer reconnects. The route is optional and does not imply trust, membership, or consent.
+- No actual persistent participant runtime was started. No public peer connection, remote application exchange, durable remote replica, or source-loss recovery is currently proven. The chat session cannot install or start a persistent process on the user's Android device.
+
+### Next exact action
+
+Refresh all 12 check runs for PR #473 exact head `49c14b8788c26a2a3b79f7d20b774815a758fa16`. Inspect concrete failures if any; do not merge #473 until all required checks pass and PR #472 base is integrated. Then continue toward a live first-contact exchange using an operator-consented persistent participant runtime; do not claim global operation from GitHub-hosted ephemeral runners.
