@@ -1233,3 +1233,19 @@ Extend the existing Rust two-peer restart/source-loss integration test to verify
 
 ### Next action
 Poll all current-head PR #477 runs, inspect the dedicated Rust job logs and artifacts, fix any failure on the isolated branch, and rerun. Keep PR #477 draft and do not merge or change main until the complete required checks pass. Preserve existing cycles and avoid public-NAT claims without a verified reachable relay candidate.
+
+
+## PR #477 formatting correction — 2026-12-31T15:21Z
+
+### Exact-head failure diagnosis and repair
+- Reconciled current main: `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; unchanged. PR #477 remains draft/open/unmerged, base `main`.
+- On prior head `588d98e139b59a7e9648d96f9afcc1e65a6167ec`, the dedicated Rust edge-core run [52988928169](https://github.com/alejandrofrigo/IAO/actions/runs/52988928169) and native P2P/Tor run [52988928107](https://github.com/alejandrofrigo/IAO/actions/runs/52988928107) failed before tests. Job logs prove the sole reported failure was `cargo fmt --check` in `mobile/rust/edge-core/tests/two_peer_replica_recovery.rs`: import wrapping and multiline `assert_eq!` formatting. Windows portability failed at the same formatting gate. No functional test failure was reached on that head.
+- Corrected only those two rustfmt differences in the same isolated PR branch. Exact commit: `691805b7568bea97072e30fecb11b2dd7d4bd87c`; changed path remains `mobile/rust/edge-core/tests/two_peer_replica_recovery.rs`. Fetched the file back and verified both expected formatted forms. No test execution result is yet claimed for this new head.
+
+### Fresh validation on corrected head
+- New PR check suite for head `691805b7568bea97072e30fecb11b2dd7d4bd87c` has 19 check runs at inspection. Dedicated Rust edge-core, native P2P/Tor, Windows portability and related checks were queued; push-triggered container, quality and mobile runs were in progress; IAO CI pending.
+- Current run links: portable peer package [52989461345](https://github.com/alejandrofrigo/IAO/actions/runs/52989461345), container qualification [52989455189](https://github.com/alejandrofrigo/IAO/actions/runs/52989455189), IAO CI [52989455266](https://github.com/alejandrofrigo/IAO/actions/runs/52989455266), quality gate [52989455298](https://github.com/alejandrofrigo/IAO/actions/runs/52989455298), mobile browser integration [52989455482](https://github.com/alejandrofrigo/IAO/actions/runs/52989455482). More PR checks are queued in the same check suite.
+- Prior head checks are superseded and must not be mixed with the corrected head. Existing scheduled workflows were not cancelled or changed.
+
+### Next exact action
+Poll all check runs and workflows for head `691805b7568bea97072e30fecb11b2dd7d4bd87c`. Confirm rustfmt now passes, then inspect the actual owner-content recovery test output and any further failures. Fix only verified causes on this isolated branch, rerun all affected checks, and keep PR #477 draft. Do not merge or modify `main` until all required exact-head checks pass. Loopback test evidence must not be represented as public-Internet federation proof.
