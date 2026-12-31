@@ -1489,3 +1489,23 @@ Poll exact-head PR #480 IAO CI, quality, container and execution-node runs; poll
 - `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`. PRs #479 and #480 remain draft/open/unmerged. No schedule changes, no runtime scoring configuration changes, no deployment or production claims.
 
 Next: poll the remaining exact-head container/quality/execution-node/IAO CI runs for #480 and docker build for #479; inspect any failure logs. Keep both PRs draft and preserve main and scheduled workflows.
+
+## Optional P2P test discovery correction — 2026-12-31T17:27Z
+
+### Root cause verified from exact failing logs
+- PR #480 prior head `c172713011bd9dcb189b0168115497cc3ce20d26` failed IAO CI and the GitHub-hosted execution-node test stage because module-level `pytest.importorskip()` raised pytest's `Skipped` exception during module import. The suite's unittest loader converted that import-time exception into `_FailedTest` / `ImportError`; this is not a P2P runtime failure.
+- Exact failed run logs: quality job `164128015788` and execution-node job `164128203376`, run IDs `53007239814` and `53007239792`.
+
+### Corrective change
+- PR #480 latest head `9730632539886e899e73e2ab1bc600f7cbacd1bf`; test file blob `d6aa6c98de3cff1ec8021393f9bc5db43c9fe029`.
+- Replaced import-time `pytest.importorskip()` with guarded optional imports and `unittest.skipUnless` on each of the six tests. This lets unittest discovery load the module when libp2p is absent and skip only the P2P tests; the dedicated P2P workflow still installs `.[dev,p2p]` and executes all six.
+- Dedicated scoring workflow `53008055588` completed success; job `164130612708` installed libp2p 0.8.3, `pip check` passed, Ruff passed, py_compile passed, and pytest reported `6 passed, 1 warning in 0.71s`. Warning is upstream websockets legacy deprecation, not test failure.
+- Quality gate `53008055175` completed success. Mobile browser `53008055202`, portable peer `53008055162`, persistent worker `53008055172`, Pages `53008055207`, persistent onion controller `53008055188`, and autonomous self-review `53008055153` completed success.
+- At checkpoint, full IAO CI `53008055167` (Python 3.12/3.13 suites), execution node `53008055204` (unit/security suite passed; API image build in progress), and container qualification `53008055192` (API and worker images built; repair qualification image in progress) were still running. Do not mark them passed until exact-head completion.
+
+### Repository invariants
+- `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; PR #480 remains draft, open, unmerged and based on that main commit.
+- No production runtime files, score weights, protocol versions, scheduled workflows, or deployment configuration were changed. No external service publication/deployment is claimed.
+
+### Next exact action
+Poll exact-head runs `53008055167`, `53008055204`, and `53008055192`. Inspect full logs for any failure. Confirm the no-libp2p test discovery is skipped cleanly by the general suite and that the dedicated P2P workflow remains 6/6. Keep PR #480 draft and do not merge to main.
