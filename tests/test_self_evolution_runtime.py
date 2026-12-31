@@ -88,8 +88,10 @@ def test_runtime_automatically_qualifies_pending_repairs_before_peer_promotion(t
     result=engine.run_cycle()
     qualification=[item for item in result["results"] if item["kind"]=="run_isolated_repair_tests"]
     assert len(qualification)==1
-    assert qualification[0]["state"]=="FAILED"
-    assert qualification[0]["error_type"]=="IsolatedExecutionError"
+    assert qualification[0]["state"]=="SUCCEEDED"
+    assert qualification[0]["result"]["status"]=="ISOLATED_TESTS_FAILED_ROLLED_BACK"
+    assert qualification[0]["result"]["recovery"]=="STAGED_CANDIDATE_REVERTED"
+    assert qualification[0]["result"]["activation"]=="NEVER_ACTIVATED"
 
 
 
