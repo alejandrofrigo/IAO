@@ -1696,3 +1696,26 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 1. Trace API route registration and the `GET /v1/operator/session/status` handler for exact head `9488d011...`; inspect its response before/after authenticated login and compare with UI gate contract. Identify whether handler mapping or test setup is defective.
 2. Fix only the proven mismatch on an isolated draft branch. Preserve login as read-only and require explicit root-signed session association before device binding. Rerun both push and PR-event mobile workflows plus CI/container/quality.
 3. Keep #481/#482/#483 draft/unmerged, `main` unchanged, and all scheduled cycles untouched. After mobile validation, resume Genesis Solo and P2P work: optional distributed discovery, signed first contact and consent, encrypted durable replication, and source-loss recovery. No federation or runtime production claims without corresponding evidence.
+
+## Acceleration update — 2026-12-31T18:28Z
+
+### Live state and parallel validation
+- `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; no merge or deployment.
+- PR #478 (Genesis Solo/identity symlink-ancestor hardening), head `1c26d144d03a46d21e7cd5b218fb586de9376685`, is draft/open/unmerged. All 12 exact-head PR workflows completed successfully, including CI, mobile browser, container qualification, quality, persistent worker, Termux, and peer distribution. This is a validated candidate, not yet integrated.
+- PR #480 (GossipSub scoring contract), head `9730632539886e899e73e2ab1bc600f7cbacd1bf`, is draft/open/unmerged. All 11 exact-head PR workflows completed successfully, including the dedicated GossipSub scoring contract.
+- PR #479 (research-backed Genesis Mesh architecture decisions), head `8e03056a4de3b9d2e01100affc04724b7872b4c0`, has Python CI, quality, mobile, container, package and other checks successful; its GitHub Execution Node workflow was cancelled. Do not call the complete run set green.
+- PR #483 remains draft/open/unmerged at `9488d01187a73ec1ed266e8752983cd1091b198c`. Its exact-head PR mobile test fails because the session-association action is disabled immediately after login.
+
+### PR #483 root cause traced; isolated fix PR #484
+- Inspected `omega/service.py` and `omega/operator_identity.py` on `main`. `_route()` authenticates generic requests before dispatching `/v1/operator/session/status`, `/challenge`, and `/bind`. `_auth()` rejects any `operator:` bearer token unless `verify_authenticated_session()` is already true. This prevents an unbound but valid operator login from reaching the very routes needed to root-sign and establish that association. The authorization gate was therefore circular, not a stale browser test.
+- New isolated branch `fix/operator-session-association-auth-gate-20261231` from `main`; draft PR #484: https://github.com/alejandrofrigo/IAO/pull/484.
+- Exact head `59d2fcdf8b0d7b27eda39120ce21cd56c2a50091`. Changed only `omega/service.py` and `tests/test_service.py`.
+- The API now permits pre-associated operator bearer sessions only on three routes: GET session status, POST session challenge, POST session bind. All other routes still require exact session association; regression tests assert unbound status, denial of `/v1/me`, root-signed exact-token binding, and rejection of token/subject mismatch.
+- Source/test files were fetched back from the branch; service blob `e32004d3093d54a5dab545c5331edd3b9f6da20f`, test blob `cd91127b47738cd2a8824b5d3db92ae8fa1a3a68`.
+- Push validation on exact head is running: CI `53016914502`, mobile `53016914527`, container qualification `53016914566`, quality gate `53016914564`. At last poll, mobile, both container jobs and quality were in progress; CI had not yet exposed jobs. No validation success is claimed yet.
+- PR #484 remains draft/unmerged; no mainline change, merge, deployment, identity privilege expansion, or scheduled-workflow change.
+
+### Next exact action
+1. Poll all four PR #484 push runs and corresponding pull-request event runs. Inspect any failing job logs. The critical expected result is the mobile browser flow passing through `UNBOUND_READ_ONLY` → root-signed association → `IDENTITY_BOUND_READ_ONLY`, while `/v1/me` and device binding remain blocked until association is complete.
+2. If exact-head checks pass, keep PR #484 draft pending user authorization; then rerun PR #483 mobile against the corrected base or close it as superseded only if its test-only change is no longer needed.
+3. Continue validated Genesis Mesh work in parallel: PR #478 (local Genesis/identity path hardening), #480 (GossipSub scoring characterization), and #477 (owner content recovery after replica restart). Do not merge or deploy without explicit authorization.
