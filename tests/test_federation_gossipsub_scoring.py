@@ -6,22 +6,24 @@ production reputation parameters or membership rules.
 """
 
 import math
+import unittest
 from types import SimpleNamespace
-
-import pytest
 
 from omega.federation_gossipsub import FederationGossipBus, TOPIC
 
-_libp2p_gossipsub = pytest.importorskip(
-    "libp2p.pubsub.gossipsub", reason="py-libp2p is an optional P2P extra"
+try:
+    from libp2p.pubsub.gossipsub import PROTOCOL_ID_V11
+    from libp2p.pubsub.score import PeerScorer, ScoreParams, TopicScoreParams
+except ModuleNotFoundError:
+    LIBP2P_AVAILABLE = False
+    PROTOCOL_ID_V11 = None
+    PeerScorer = ScoreParams = TopicScoreParams = None
+else:
+    LIBP2P_AVAILABLE = True
+
+requires_libp2p = unittest.skipUnless(
+    LIBP2P_AVAILABLE, "py-libp2p is an optional P2P extra"
 )
-_libp2p_score = pytest.importorskip(
-    "libp2p.pubsub.score", reason="py-libp2p is an optional P2P extra"
-)
-PROTOCOL_ID_V11 = _libp2p_gossipsub.PROTOCOL_ID_V11
-PeerScorer = _libp2p_score.PeerScorer
-ScoreParams = _libp2p_score.ScoreParams
-TopicScoreParams = _libp2p_score.TopicScoreParams
 
 
 class _FakePubsub:
@@ -32,6 +34,7 @@ class _FakePubsub:
         self.validators[topic] = validator
 
 
+@requires_libp2p
 def test_iao_wrapper_uses_v11_and_pinned_permissive_score_defaults(tmp_path, monkeypatch):
     import libp2p.pubsub.pubsub as pubsub_module
 
@@ -66,6 +69,7 @@ def test_iao_wrapper_uses_v11_and_pinned_permissive_score_defaults(tmp_path, mon
     assert scorer.allow_px_from(peer, [TOPIC])
 
 
+@requires_libp2p
 def test_test_only_invalid_message_score_exercises_all_four_gates():
     params = ScoreParams(
         p4_invalid_messages=TopicScoreParams(weight=2.0, cap=10.0, decay=1.0),
@@ -85,6 +89,7 @@ def test_test_only_invalid_message_score_exercises_all_four_gates():
     assert not scorer.allow_px_from(peer, [TOPIC])
 
 
+@requires_libp2p
 def test_test_only_global_behavior_penalty_is_applied_by_single_topic_gates():
     params = ScoreParams(
         p5_behavior_penalty_weight=1.0,
@@ -105,6 +110,7 @@ def test_test_only_global_behavior_penalty_is_applied_by_single_topic_gates():
     assert not scorer.allow_px_from(peer, [TOPIC])
 
 
+@requires_libp2p
 def test_characterize_specialized_p5_penalty_single_topic_gate_gap():
     """Specialized P5 penalties affect score/PX/graylist, not publish/gossip."""
     params = ScoreParams(
@@ -130,6 +136,7 @@ def test_characterize_specialized_p5_penalty_single_topic_gate_gap():
     assert scorer.allow_gossip(peer, [TOPIC])
 
 
+@requires_libp2p
 def test_characterize_p7_colocation_gate_gap_for_single_topic_publish_and_gossip():
     params = ScoreParams(
         p7_ip_colocation_weight=1.0,
@@ -153,6 +160,7 @@ def test_characterize_p7_colocation_gate_gap_for_single_topic_publish_and_gossip
     assert scorer.allow_gossip(first_peer, [TOPIC])
 
 
+@requires_libp2p
 def test_test_only_ip_colocation_does_not_identify_or_admit_peers():
     params = ScoreParams(p7_ip_colocation_weight=1.0, p7_ip_colocation_threshold=1)
     scorer = PeerScorer(params)
