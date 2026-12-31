@@ -5,7 +5,6 @@ gate asymmetry. Synthetic score values are test fixtures only; they are not
 production reputation parameters or membership rules.
 """
 
-import math
 import unittest
 from types import SimpleNamespace
 
@@ -48,17 +47,16 @@ def test_iao_wrapper_uses_v11_and_pinned_permissive_score_defaults(tmp_path, mon
     assert params.p1_time_in_mesh.weight == 0.0
     assert params.p2_first_message_deliveries.weight == 0.0
     assert params.p3_mesh_message_deliveries.weight == 0.0
-    assert params.p4_invalid_messages.weight == 0.0
+    assert params.p4_invalid_messages.weight == 1.0
+    assert params.p4_invalid_messages.cap == 5.0
+    assert params.p4_invalid_messages.decay == 0.9
     assert params.p5_behavior_penalty_weight == 0.0
     assert params.p6_appl_slack_weight == 0.0
     assert params.p7_ip_colocation_weight == 0.0
-    for threshold in (
-        params.publish_threshold,
-        params.gossip_threshold,
-        params.graylist_threshold,
-        params.accept_px_threshold,
-    ):
-        assert math.isinf(threshold) and threshold < 0
+    assert params.publish_threshold == -1.0
+    assert params.gossip_threshold == -1.0
+    assert params.graylist_threshold == -4.0
+    assert params.accept_px_threshold == -1.0
 
     peer = object()
     scorer = bus.router.scorer
@@ -173,3 +171,32 @@ def test_test_only_ip_colocation_does_not_identify_or_admit_peers():
     # identity binding, bilateral consent, membership, or capability grant.
     assert not hasattr(scorer, "membership")
     assert not hasattr(scorer, "capabilities")
+
+
+@requires_libp2p
+def test_live_bus_invalid_messages_progressively_close_peer_score_gates(tmp_path, monkeypatch):
+    import libp2p.pubsub.pubsub as pubsub_module
+
+    monkeypatch.setattr(pubsub_module, "Pubsub", _FakePubsub)
+    inbox = SimpleNamespace(path=tmp_path / "evidence-inbox.sqlite3")
+    bus = FederationGossipBus(host=object(), evidence_inbox=inbox)
+    peer = object()
+    scorer = bus.router.scorer
+
+    assert scorer.allow_publish(peer, [TOPIC])
+    assert scorer.allow_gossip(peer, [TOPIC])
+    assert scorer.allow_px_from(peer, [TOPIC])
+    assert not scorer.is_graylisted(peer, [TOPIC])
+
+    scorer.on_invalid_message(peer, TOPIC)
+    scorer.on_invalid_message(peer, TOPIC)
+    assert scorer.score(peer, [TOPIC]) == -2.0
+    assert not scorer.allow_publish(peer, [TOPIC])
+    assert not scorer.allow_gossip(peer, [TOPIC])
+    assert not scorer.allow_px_from(peer, [TOPIC])
+    assert not scorer.is_graylisted(peer, [TOPIC])
+
+    for _ in range(3):
+        scorer.on_invalid_message(peer, TOPIC)
+    assert scorer.score(peer, [TOPIC]) == -5.0
+    assert scorer.is_graylisted(peer, [TOPIC])
