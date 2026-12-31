@@ -82,20 +82,40 @@ if (artifactProvider && artifactConsumer) {
       artifactConsumer.p2pArtifactPeerId !== artifactProvider.peerId) failures.push("p2p_artifact_peer_identity_mismatch");
   if (artifactProvider.p2pArtifactSha256 !== artifactConsumer.p2pArtifactSha256 ||
       artifactProvider.p2pArtifactBytes !== artifactConsumer.p2pArtifactBytes) failures.push("p2p_artifact_content_mismatch");
-  if (artifactProvider.p2pArtifactTransport !== "libp2p-circuit-relay-v2" ||
-      !(artifactProvider.p2pArtifactRelayChunks > 0) ||
-      artifactConsumer.p2pArtifactTransport !== "libp2p-circuit-relay-v2" ||
-      !(artifactConsumer.p2pArtifactRelayChunks > 0)) failures.push("p2p_artifact_data_plane_not_circuit_relay");
+  const directWebRTCMode = a.transportMode === "webrtc-datachannel" && b.transportMode === "webrtc-datachannel";
+  const relayMode = a.transportMode === "libp2p-circuit-relay-v2" && b.transportMode === "libp2p-circuit-relay-v2";
+  if (!directWebRTCMode && !relayMode) failures.push("peer_transport_modes_mismatch");
+  if (directWebRTCMode) {
+    if (artifactProvider.p2pArtifactTransport !== "webrtc-datachannel" ||
+        !(artifactProvider.p2pArtifactDirectChunks > 0) ||
+        artifactConsumer.p2pArtifactTransport !== "webrtc-datachannel" ||
+        !(artifactConsumer.p2pArtifactDirectChunks > 0)) failures.push("p2p_artifact_data_plane_not_direct_webrtc");
+  } else if (relayMode) {
+    if (artifactProvider.p2pArtifactTransport !== "libp2p-circuit-relay-v2" ||
+        !(artifactProvider.p2pArtifactRelayChunks > 0) ||
+        artifactConsumer.p2pArtifactTransport !== "libp2p-circuit-relay-v2" ||
+        !(artifactConsumer.p2pArtifactRelayChunks > 0)) failures.push("p2p_artifact_data_plane_not_circuit_relay");
+  }
 }
 if (!a.mutualEd25519Authentication || !b.mutualEd25519Authentication) failures.push("ed25519_authentication_missing");
 if (!a.bilateralBasicConsent || !b.bilateralBasicConsent) failures.push("basic_consent_missing");
-if (a.acceptedRelays < 1 || b.acceptedRelays < 1) failures.push("no_public_relay_accepted");
-if (!a.libp2pCircuitRelayFallback || !b.libp2pCircuitRelayFallback ||
-    a.applicationTransport !== "libp2p-circuit-relay-v2" ||
-    b.applicationTransport !== "libp2p-circuit-relay-v2") failures.push("libp2p_circuit_relay_application_fallback_missing");
-if (!a.relayPeerId || !b.relayPeerId) failures.push("libp2p_relay_peer_identity_missing");
-if (!a.libp2pPeerId || !b.libp2pPeerId || a.libp2pPeerId === b.libp2pPeerId) failures.push("libp2p_peer_ids_not_distinct");
-if (a.remoteLibp2pPeerId !== b.libp2pPeerId || b.remoteLibp2pPeerId !== a.libp2pPeerId) failures.push("libp2p_peer_id_binding_mismatch");
+const directWebRTCMode = a.transportMode === "webrtc-datachannel" && b.transportMode === "webrtc-datachannel";
+const relayMode = a.transportMode === "libp2p-circuit-relay-v2" && b.transportMode === "libp2p-circuit-relay-v2";
+if (!directWebRTCMode && !relayMode) failures.push("peer_transport_modes_mismatch");
+if (a.signalingRelaysAccepted < 1 || b.signalingRelaysAccepted < 1) failures.push("no_replaceable_signaling_relay_accepted");
+if (directWebRTCMode) {
+  if (!a.directWebRTCDataChannel || !b.directWebRTCDataChannel ||
+      a.applicationTransport !== "webrtc-datachannel" || b.applicationTransport !== "webrtc-datachannel") {
+    failures.push("direct_webrtc_application_transport_missing");
+  }
+} else {
+  if (!a.libp2pCircuitRelayFallback || !b.libp2pCircuitRelayFallback ||
+      a.applicationTransport !== "libp2p-circuit-relay-v2" ||
+      b.applicationTransport !== "libp2p-circuit-relay-v2") failures.push("libp2p_circuit_relay_application_fallback_missing");
+  if (!a.relayPeerId || !b.relayPeerId) failures.push("libp2p_relay_peer_identity_missing");
+  if (!a.libp2pPeerId || !b.libp2pPeerId || a.libp2pPeerId === b.libp2pPeerId) failures.push("libp2p_peer_ids_not_distinct");
+  if (a.remoteLibp2pPeerId !== b.libp2pPeerId || b.remoteLibp2pPeerId !== a.libp2pPeerId) failures.push("libp2p_peer_id_binding_mismatch");
+}
 if (failures.length) throw new Error("CROSS_RUNNER_FEDERATION_FAILED:" + failures.join(","));
 const directWebRTCDataChannel = Boolean(a.directWebRTCDataChannel && b.directWebRTCDataChannel);
 const membershipEventTransport = a.membershipEventTransport === b.membershipEventTransport
@@ -112,9 +132,10 @@ const report = {
   mutualEd25519Authentication:true,
   bilateralBasicConsent:true,
   directWebRTCDataChannel,
-  libp2pCircuitRelayFallback:true,
-  relayPeerIds:[a.relayPeerId,b.relayPeerId],
-  libp2pPeerIds:[a.libp2pPeerId,b.libp2pPeerId],
+  transportMode:directWebRTCMode ? "webrtc-datachannel" : "libp2p-circuit-relay-v2",
+  libp2pCircuitRelayFallback:relayMode,
+  relayPeerIds:relayMode ? [a.relayPeerId,b.relayPeerId] : [],
+  libp2pPeerIds:relayMode ? [a.libp2pPeerId,b.libp2pPeerId] : [],
   applicationTransport:[a.applicationTransport,b.applicationTransport],
   bidirectionalSignedMessages:true,
   replicatedSignedMembershipLedger:true,
@@ -127,7 +148,7 @@ const report = {
   membershipEventIds:[a.membershipEventId,b.membershipEventId],
   membershipEventHashes:[a.membershipEventHash,b.membershipEventHash],
   membershipEventTransport,
-  relayAcceptance:[a.acceptedRelays,b.acceptedRelays],
+  signalingRelayAcceptance:[a.signalingRelaysAccepted,b.signalingRelaysAccepted],
   observedAt:new Date().toISOString(),
   accreditation: {
     status:"NOT_GRANTED",
