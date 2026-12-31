@@ -757,3 +757,11 @@ Refresh all 12 check runs for PR #473 exact head `49c14b8788c26a2a3b79f7d20b7748
 - Fresh validation was triggered by retargeting. At the last refresh, Python 3.12/3.13, container/API contract and quality validation were in progress; mobile Chromium and contract checks succeeded. Do not merge until every required check on the final base/head combination passes.
 - Global operation remains unproven: the last public discovery evidence had zero authenticated peers; no persistent remote peer, signed application exchange, durable remote replication or source-loss recovery has been demonstrated.
 - Next: refresh PR #473 exact-head checks on base `main`; diagnose any concrete failure, then integrate only when all required checks pass. After code integration, a persistent participant-controlled runtime and a reachable first-contact route are still needed for live-network proof.
+
+
+## Browser peer-to-peer protocol evidence inspection — 2026-12-31T00:20Z
+
+- Inspected artifact [18271493302](https://github.com/alejandrofrigo/IAO/actions/runs/52827555397/artifacts/18271493302), from run [52827555397](https://github.com/alejandrofrigo/IAO/actions/runs/52827555397), digest `sha256:67076bee485a595774d93831b1d242e1fcb1653005c9fa12a324bce356bad0cb`.
+- The evidence reports distinct browser peer IDs, mutually verified Ed25519 handshakes and BASIC consent, signed message delivery, reconnect, and replay-deduplicated delivery. The relay-free subtest additionally exchanges peer cards and signed offer/answer out of band, then verifies a signed handshake and message with `relayCount=0`.
+- Inspected workflow `.github/workflows/browser-federation-e2e.yml` and `tests/browser-federation-e2e.mjs`: both peers are Playwright browser contexts in one GitHub-hosted Ubuntu job; the signaling servers are ephemeral localhost processes. This is valid browser protocol E2E evidence, including a relay-free manual pairing path, but not two independent machines, persistent peer operation, public Internet reachability, durable replication, or source-loss recovery.
+- Next: finish PR #473 validation on the merged-main base and inspect post-merge main workflows. Continue toward participant-run persistent nodes only with explicit operator consent; do not promote this browser test into production accreditation.
