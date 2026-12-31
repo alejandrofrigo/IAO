@@ -206,6 +206,16 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                     "Sesión de operador autenticada. El chat usará la cola persistente",
                     exact=False,
                 ).wait_for(timeout=15000)
+
+                # Login authenticates the operator but deliberately grants no
+                # device-binding authority. The operator must explicitly bind
+                # the authenticated session to the root identity first.
+                associate = panel.get_by_role("button", name="Asociar sesión autenticada")
+                associate.wait_for(state="visible")
+                assert not associate.is_disabled()
+                associate.click()
+                page.get_by_text("ASOCIACIÓN VERIFICADA", exact=False).wait_for(timeout=15000)
+
                 bind.wait_for(state="visible")
                 assert not bind.is_disabled()
                 bind.click()
