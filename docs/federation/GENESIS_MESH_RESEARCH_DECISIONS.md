@@ -152,3 +152,24 @@ A second source/code cross-check on 2026-12-31 produced a more actionable findin
 - The py-libp2p package feature matrix marks browser-to-server and private-to-private WebRTC transports as prototype/unstable and WebTransport as prototype/unstable. Its experimental HTTP SDP harness is documented as py↔py-only and non-interoperable with go/js browser peers.
 
 **Decision:** verify randomized Kademlia selection through a deterministic adversarial test and record it as a dependency-provided mitigation, not an IAOGPT-authored feature. Do not claim production browser-to-browser WebRTC or WebTransport until cross-implementation qualification is complete.
+
+
+## 8. Follow-up research — DHT provider liveness and role separation
+
+### DHT client/server roles
+- The libp2p Kademlia specification says client-mode nodes can query the DHT but should not be inserted into routing tables; server-mode nodes accept incoming KAD streams and contribute to routing tables. This protects routing quality from nodes that are frequently unreachable or overloaded: https://github.com/libp2p/specs/blob/master/kad-dht/README.md
+- Repository inspection of `tools/iao_libp2p_federation_node.py` confirms a durable IAOGPT application DHT is constructed in `DHTMode.SERVER`, while the public `/ipfs` discovery overlay is constructed in `DHTMode.CLIENT`. This separation is appropriate: discovery-only/unreliable nodes do not pollute the application routing table.
+
+**Decision:** retain this split. A Genesis Solo node may operate locally without joining the public DHT; a node should advertise Kademlia server mode only when it can reliably accept and answer inbound KAD requests. Do not equate server mode with federation membership or replication consent.
+
+### Provider record freshness and content identity
+- The Kademlia DHT specification distinguishes provider-record republishing (to keep live providers discoverable) from provider-record expiration (to stop serving stale providers). It gives IPFS-specific reference values of 22 hours for republishing and 48 hours for expiry, but explicitly notes these values depend on network characteristics: https://github.com/libp2p/specs/blob/master/kad-dht/README.md
+- Provider records use the content multihash as their rendezvous key, because the same multihash can appear in different CIDs/codecs. The spec also requires a receiving node to verify that the provider PeerInfo matches the RPC sender's PeerID.
+- The spec recommends signed/validated records and keeping provider announcements fresh; stale addresses should not be treated as authoritative.
+
+**Decision:** IAOGPT must define its own network-specific republish/expiry policy rather than copying IPFS's intervals. Provider announcements should be signed, bound to the authenticated PeerID, expire, and be periodically renewed by the provider. Use the content multihash as the lookup rendezvous key while retaining the full versioned manifest/CID as metadata. Treat an expired provider record as a stale hint, not evidence of stored data. Verify actual content bytes and owner-signed receipts after retrieval.
+
+### Current repository mapping
+- The IAOGPT app DHT is built through `_build_persistent_dht(..., DHTMode.SERVER, ...)` with protocol prefix `/iaogpt`, then registers validators for `iao`, `iaogpt-release` and `iaogpt-mirror`.
+- The public discovery DHT is a `DHTMode.CLIENT` on the `/ipfs` prefix.
+- `_build_persistent_dht` currently does not pass `strict_validation=True`; therefore strict namespace enforcement is not evidenced as enabled. Audit every writer/reader and validator before changing this.
