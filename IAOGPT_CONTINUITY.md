@@ -1337,3 +1337,9 @@ Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, ins
 2. For PR #479, run documentation/quality checks and keep draft.
 3. Begin the first implementation task from the research plan: audit effective GossipSub peer scoring, outbound quotas, backoff and peer-exchange validation in the exact pinned py-libp2p dependency. Add tests before changing runtime defaults.
 4. Preserve existing scheduled workflows; no changes to main or schedule triggers.
+
+
+### Latest workflow poll — 2026-12-31T15:48Z
+- PR #478 exact-head runs: quality, mobile browser and container qualification remain completed-success; IAO CI remains in progress.
+- PR #479 exact-head runs: IAO CI pending, quality queued, container qualification queued, mobile browser in progress. No check result is represented as passing yet.
+- Both PRs remain draft/open/unmerged. Main remains unchanged.
