@@ -1,0 +1,51 @@
+name: GossipSub scoring contract
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "omega/federation_gossipsub.py"
+      - "tests/test_federation_gossipsub_scoring.py"
+      - "pyproject.toml"
+      - ".github/workflows/gossipsub-scoring-contract.yml"
+  push:
+    branches: [main]
+    paths:
+      - "omega/federation_gossipsub.py"
+      - "tests/test_federation_gossipsub_scoring.py"
+      - "pyproject.toml"
+      - ".github/workflows/gossipsub-scoring-contract.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gossipsub-scoring-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  scoring-contract:
+    name: py-libp2p scoring contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install P2P and development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,p2p]"
+      - name: Check dependency consistency
+        run: python -m pip check
+      - name: Lint scoring contract
+        run: python -m ruff check tests/test_federation_gossipsub_scoring.py
+      - name: Compile scoring contract
+        run: python -m py_compile tests/test_federation_gossipsub_scoring.py
+      - name: Run pinned py-libp2p scoring tests
+        run: python -m pytest -q tests/test_federation_gossipsub_scoring.py
