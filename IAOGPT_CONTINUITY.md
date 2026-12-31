@@ -821,3 +821,23 @@ Refresh all 12 check runs for PR #473 exact head `49c14b8788c26a2a3b79f7d20b7748
 
 ### Current next action
 Refresh the four corrected-head runs for PR #474. If any fail, inspect failed job logs and fix the specific cause on the same isolated branch, then rerun relevant checks. If all pass, inspect the full PR diff and branch protection state before considering the draft ready; do not merge a draft or bypass required review/protection. In parallel only where it does not disrupt active workflows, continue diagnosing PR #471's independent cross-runner relay failure. Keep all mainline cycles intact and preserve the distinction between CI qualification, ephemeral test peers, persistent nodes and actual global federation.
+
+
+## Deployment-focused reconciliation — 2026-12-30
+
+### User's immediate objective
+The user explicitly requests deployment now of IAOGPT Genesis Mesh as a 100% digital, 100% decentralized federation. Measure progress against a live federated network, not code volume, Genesis Solo, or CI success.
+
+### Live GitHub state checked
+- Latest repository main commit returned by GitHub: `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36` (`Add Genesis Solo zero-peer initialization`).
+- PR [#474](https://github.com/alejandrofrigo/IAO/pull/474) remains open/draft, head `9cbb444f255fbb90752a91c6b5f020b46b5621ec`, based on main. Its exact-head workflow runs reported success for CI, quality, mobile browser integration, container qualification, persistent worker contract, portable peer package, Pages, self-review, GitHub execution node, and persistent onion deployment. These are validation/build/package outcomes, not an operating federation. In particular, its OCI publication and deployment jobs were skipped.
+- PR [#471](https://github.com/alejandrofrigo/IAO/pull/471) remains open/draft and stacked on #470. Exact-head run [52814781563](https://github.com/alejandrofrigo/IAO/actions/runs/52814781563) failed both independent cross-runner peer jobs and the verifier; mobile and quality checks passed, while CI/container checks failed. Do not merge this transport chain or claim cross-runner federation.
+- Mainline persistent deployment run [52869316436](https://github.com/alejandrofrigo/IAO/actions/runs/52869316436) successfully validated topology and published four OCI images, but the resilient deployment job recorded the missing persistent host path: configuration validation, host authentication and actual deployment were skipped; it only recorded the absent persistent peer host. No process was launched.
+- The GitHub Execution Node and browser A/B test environments are ephemeral. They are not persistent sovereign peers.
+- Existing Genesis Solo and first-contact launcher code can initialize a local identity and accept optional operator-supplied first-contact multiaddrs, but no participant-controlled persistent runtime has been started from this chat.
+
+### Verified deployment blocker
+No authorized, participant-controlled persistent machine/runtime is currently configured or accessible to this session. This is the immediate operational blocker to starting a durable peer. Do not fabricate a host, use an ephemeral runner as a substitute, incur paid hosting, or assume consent to use a third-party machine. A local Android browser session cannot be treated as permission or capability to install and keep a daemon running on the user's device.
+
+### Next exact action
+Proceed with the shortest real deployment path on a participant-controlled machine: use the already published portable peer release/installer or OCI image on an operator-owned always-on device, start Genesis Mesh with explicit local consent and an operator-supplied first-contact route (or direct pairing), then verify a live authenticated P2P application exchange. Keep replication and storage separately opt-in. After that, prove persistence across process restart and retrieval/recovery from the remote peer. If no such machine is connected/authorized to this session, state that exact blocker and ask only which operator-owned device should host the first persistent peer. Never claim a global federation until actual peer operation is evidenced.
