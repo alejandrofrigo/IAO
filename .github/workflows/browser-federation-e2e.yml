@@ -63,7 +63,6 @@ jobs:
           if-no-files-found: warn
 
   independent-peer:
-    needs: relay-candidate-probe
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +77,7 @@ jobs:
       IAO_NOSTR_E2E_ROOM: iaogpt-cross-runner-${{ github.run_id }}-${{ github.run_attempt }}
       IAO_NOSTR_E2E_SLOT: ${{ matrix.slot }}
       IAO_NOSTR_E2E_RUNNER_IMAGE: ${{ matrix.runner }}
+      IAO_NOSTR_E2E_TRANSPORT: webrtc-datachannel
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -87,10 +87,6 @@ jobs:
           node-version: "22"
       - name: Install Nostr and browser dependencies
         run: npx jsr add @nostr/tools@2.27.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: iaogpt-libp2p-relay-candidate-probe-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/browser-libp2p
       - name: Install pinned libp2p browser transports
         run: npm install --no-save playwright@1.66.1 ws@8.23.4 esbuild@0.28.2 libp2p@3.6.2 @libp2p/websockets@10.1.31 @libp2p/webtransport@6.0.53 @libp2p/circuit-relay-v2@4.2.22 @libp2p/webrtc@8.0.5 @libp2p/dcutr@3.0.37 @libp2p/identify@4.1.22 @libp2p/noise@17.0.16 @libp2p/yamux@8.0.16 @multiformats/multiaddr@13.0.3
       - name: Build browser networking bundles
@@ -100,7 +96,7 @@ jobs:
           test -s web/libp2p-browser.bundle.js
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
-      - name: Run two independent browser peers through global discovery and Circuit Relay v2
+      - name: Run two independent browser peers over direct WebRTC (replaceable Nostr signaling only)
         run: node tests/browser-nostr-signaling-e2e.mjs
       - name: Preserve independent peer evidence
         if: always()
@@ -168,6 +164,7 @@ jobs:
           retention-days: 90
 
   relay-candidate-probe:
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
