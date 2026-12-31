@@ -1387,3 +1387,27 @@ Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, ins
 - PR #479 latest exact-head workflows started: container [52993847850](https://github.com/alejandrofrigo/IAO/actions/runs/52993847850), mobile browser [52993847900](https://github.com/alejandrofrigo/IAO/actions/runs/52993847900), IAO CI [52993847836](https://github.com/alejandrofrigo/IAO/actions/runs/52993847836), quality [52993847846](https://github.com/alejandrofrigo/IAO/actions/runs/52993847846). All were pending at the first poll.
 - PR #478 all four tracked exact-head workflows are successful; PR remains draft/open/unmerged.
 - Main remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; no scheduled workflows changed or cancelled.
+
+
+## Research continuation — effective GossipSub reputation defaults — 2026-12-31T16:25Z
+
+### Live reconciliation and prior validation
+- Re-read this checkpoint and reconciled live PR #479. Main remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`; PR #479 targets main and remains open/draft/unmerged.
+- The four exact-head PR #479 workflow runs from commit `0d37de8e75a8868855e68af66712145d95007e92` have now all completed successfully: container/API [52993847850](https://github.com/alejandrofrigo/IAO/actions/runs/52993847850), mobile browser [52993847900](https://github.com/alejandrofrigo/IAO/actions/runs/52993847900), Python 3.12/3.13 [52993847836](https://github.com/alejandrofrigo/IAO/actions/runs/52993847836), and quality [52993847846](https://github.com/alejandrofrigo/IAO/actions/runs/52993847846). These validate that previous documentation commit only.
+
+### New exact-source finding
+- Inspected upstream `libp2p/py-libp2p` tag `v0.8.3`, including `libp2p/pubsub/score.py` blob `4b71210ac541a051d856ca4c4a406c85b4025393` and `libp2p/pubsub/gossipsub.py` blob `f6dd00fef1e0eafb3c52c20a925c1488e49d61d6`.
+- IAOGPT's `omega/federation_gossipsub.py` passes no `score_params` and negotiates only `PROTOCOL_ID_V11`. py-libp2p constructs `PeerScorer(score_params or ScoreParams())`; all P1-P7 weights default to zero and the four score gates default to negative infinity. Thus reputation scoring is instantiated but effectively does not penalize or gate ordinary peers; PX enabled with `do_px=True` is not score-gated under this configuration. This is separate from and does not negate strict message signing, topic validators, bounds, replay controls or IAOGPT application admission.
+- The pinned source contains v1.3/v1.4 IDs and extension-state code, but IAOGPT does not negotiate these protocols. Keep v1.1 until mixed-version and Python↔Rust interoperability tests pass.
+- Exact DHT source confirms `strict_validation=False` default. Routing-table source contains subnet diversity logic; verify the pinned `common.py` constant and runtime effective setting before claiming a specific active cap.
+
+### Research artifact updated
+- Appended section 9, “effective GossipSub scoring in the pinned source”, to `docs/federation/GENESIS_MESH_RESEARCH_DECISIONS.md`.
+- New PR #479 exact head/commit: `5e17f394547cf4b8dded9b61a5293066702c9754`; document blob `f2b2d3ae46a1d8b2768ae5440f54b09f41997546`; 209 lines. PR remains draft/open/unmerged: https://github.com/alejandrofrigo/IAO/pull/479.
+- The new push will trigger fresh PR checks. Do not reuse the earlier green workflow results as validation of this new commit; poll the new exact-head runs.
+
+### Next exact action
+1. Poll all four workflow runs attached to exact head `5e17f394547cf4b8dded9b61a5293066702c9754` and record their conclusions.
+2. Inspect pinned `libp2p/kad_dht/common.py` for the exact subnet-cap default and the remaining GossipSub score implementation/gate call paths. Verify whether all penalty hooks are invoked by the wrapper's event paths.
+3. Map IAOGPT's actual P2P threat model and add test-only score-contract/adversarial tests before proposing any production score parameters. Do not invent weights or thresholds; test shared-IP/NAT false positives and temporary network failures.
+4. Preserve main, existing scheduled workflows, and current v1.1 protocol defaults. No runtime changes or merges made.
