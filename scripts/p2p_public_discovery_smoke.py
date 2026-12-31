@@ -25,7 +25,7 @@ def parse_bootstrap_routes(environment_value: str | None, cli_values: list[str] 
     routes: list[str] = []
     raw_values = []
     if isinstance(environment_value, str):
-        raw_values.extend(environment_value.replace("\\r", "\\n").splitlines())
+        raw_values.extend(environment_value.replace("\r", "\n").splitlines())
         raw_values = [
             item
             for value in raw_values
@@ -73,7 +73,7 @@ def main() -> int:
         **result,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, sort_keys=True, indent=2) + "\\n", encoding="utf-8")
+    args.output.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({
         "status": report.get("status"),
         "first_contact_source": report.get("first_contact_source"),
