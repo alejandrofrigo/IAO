@@ -1268,3 +1268,30 @@ Poll all check runs and workflows for head `691805b7568bea97072e30fecb11b2dd7d4b
 
 ### Next action
 Keep PR #477 draft pending explicit product/review decision. Next engineering priority is to improve Genesis Solo and autonomous local runtime without introducing central dependencies, while preserving all existing scheduled evidence cycles. For any future public-network claim, first establish a replaceable, verifiable peer-discovery and transport path and report only observed public reachability. Do not treat skipped deployment jobs as blockers to local/core development or as deployment evidence.
+
+
+
+## Genesis Solo filesystem hardening — 2026-12-31T15:42Z
+
+### Live reconciliation
+- Live `main` remains `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+- PR #477 remains draft/open/unmerged at `691805b7568bea97072e30fecb11b2dd7d4bd87c`; its owner-content recovery validation remains as recorded above.
+- Existing scheduled workflows were not cancelled or modified by this work.
+
+### Audit finding and isolated correction
+- Inspection of `omega/genesis_mesh.py` and `omega/federation_identity.py` found that each rejected a symlink at the final state/key path but could still follow a symlink in a parent path component before creating the directory.
+- Created draft PR #478: https://github.com/alejandrofrigo/IAO/pull/478
+- Branch: `fix/genesis-solo-reject-symlink-ancestors-20261231`; exact head `1c26d144d03a46d21e7cd5b218fb586de9376685`.
+- Changed paths:
+  - `omega/federation_identity.py`: reject existing symlink components in the identity-key path before parent creation.
+  - `omega/genesis_mesh.py`: reject existing symlink components in the Genesis state path before directory creation.
+  - `tests/test_iao_peer_runtime.py`: add regression tests for symlinked Genesis-state and identity-key parent directories.
+- This is local filesystem hardening only; it does not change network, discovery, consent, membership, or replication behavior.
+
+### Validation state
+- Exact-head push workflows started: quality gate [52992733672](https://github.com/alejandrofrigo/IAO/actions/runs/52992733672), mobile browser [52992733639](https://github.com/alejandrofrigo/IAO/actions/runs/52992733639), container qualification [52992733673](https://github.com/alejandrofrigo/IAO/actions/runs/52992733673). At the first poll they were queued/pending; no pass is claimed.
+- PR #478 is draft/open/unmerged. No merge or main modification.
+- The parent-component symlink issue and regression tests are implemented but not yet validated by completed CI.
+
+### Next exact action
+Poll all checks for PR #478 head `1c26d144d03a46d21e7cd5b218fb586de9376685`, inspect exact test output and failures, and repair only verified issues on the isolated branch. Keep PR #478 draft until exact-head checks pass. Preserve all existing scheduled workflows.
