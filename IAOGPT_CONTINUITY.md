@@ -794,3 +794,12 @@ Refresh all 12 check runs for PR #473 exact head `49c14b8788c26a2a3b79f7d20b7748
 - Opened draft PR [#474](https://github.com/alejandrofrigo/IAO/pull/474), head `ad3789616cf0c168e8e9ec4a42ed9b32441c9350`, base `main`. Ten workflows were queued/in progress at first refresh; keep draft until all required checks pass.
 - Closed PR #473 as superseded by #474. Its prior all-green checks remain historical evidence for the code, but do not substitute for #474's clean-base validation.
 - Next: refresh PR #474's exact-head workflows; inspect any failures. Keep mainline workflow concurrency intact and do not merge while the post-merge #472 mainline runs remain active. The live-network blockers from the prior sections remain unchanged.
+
+
+## Post-merge deployment gate result — 2026-12-31T00:26Z
+
+- All 12 post-merge workflows for main commit `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36` completed successfully, including CI, quality, container qualification, native P2P/Tor, Termux qualification, portable package, peer distribution, and Pages.
+- The persistent deployment workflow [52869316436](https://github.com/alejandrofrigo/IAO/actions/runs/52869316436) built/published OCI images successfully, but its deployment job explicitly recorded `BLOCKED_PERSISTENT_PEER_HOST_NOT_CONFIGURED`: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KEY`, `DEPLOY_KNOWN_HOSTS`, and `STATE_VOLUME` were empty. The workflow did not deploy a persistent node; the job's green conclusion reflects the expected blocked-with-evidence path, not production operation.
+- Peer distribution [52869316457](https://github.com/alejandrofrigo/IAO/actions/runs/52869316457) completed successfully and published release `peer-e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36` with portable source, Termux installer, Windows installer, Windows executable and SHA-256 files. Release: https://github.com/alejandrofrigo/IAO/releases/tag/peer-e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36. These are install/distribution assets, not a running peer.
+- Some push-event workflows on the new launcher branch were cancelled by GitHub concurrency after sequential branch file updates; these were not main-branch runs. Avoid further writes to that branch while PR #474 checks are active.
+- Next: refresh PR #474 exact-head workflows. Keep draft until all pass. Do not attempt deployment without an explicitly configured, participant-controlled persistent host and operator authorization.
