@@ -386,3 +386,15 @@ def test_libp2p_control_stream_half_closes_write_side_and_keeps_response_readabl
     assert "stream.closeWrite" not in helper
     assert "for await (const chunk of stream)" in dial
     assert "LIBP2P_REMOTE_HELLO_MISSING" in dial
+
+
+
+def test_libp2p_control_handler_records_invocation_context_before_accessing_stream():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    handler = hostless.split('await node.handle("/iaogpt/federation/1.0.0"', 1)[1].split(
+        'await node.handle("/iaogpt/federation-binary/1.0.0"', 1
+    )[0]
+    assert "LIBP2P_CONTROL_HANDLER_INVOKED" in handler
+    assert "LIBP2P_CONTROL_HANDLER_CONTEXT_INVALID" in handler
+    assert "LIBP2P_CONTROL_STREAM_NEGOTIATED" in hostless
+    assert handler.index("LIBP2P_CONTROL_HANDLER_INVOKED") < handler.index("connection.remotePeer.toString()")
