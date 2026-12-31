@@ -497,6 +497,7 @@ class FederationGossipBus:
     def __init__(self, host: Any, evidence_inbox: Any):
         from libp2p.pubsub.gossipsub import GossipSub, PROTOCOL_ID_V11
         from libp2p.pubsub.pubsub import Pubsub
+        from libp2p.pubsub.score import ScoreParams, TopicScoreParams
 
         self.evidence_inbox = evidence_inbox
         self.router = GossipSub(
@@ -512,6 +513,15 @@ class FederationGossipBus:
             max_messages_per_topic_per_second=8.0,
             eclipse_protection_enabled=True,
             min_mesh_diversity_ips=3,
+            score_params=ScoreParams(
+                p4_invalid_messages=TopicScoreParams(
+                    weight=1.0, cap=5.0, decay=0.9,
+                ),
+                publish_threshold=-1.0,
+                gossip_threshold=-1.0,
+                graylist_threshold=-4.0,
+                accept_px_threshold=-1.0,
+            ),
         )
         self.pubsub = Pubsub(
             host,
