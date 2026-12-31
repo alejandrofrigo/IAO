@@ -16,6 +16,12 @@ PROTOCOL = "iaogpt-genesis-mesh/1"
 KEY_NAME = "genesis-ed25519.key"
 RECORD_NAME = "genesis.json"
 
+def _reject_symlink_ancestors(path: Path) -> None:
+    absolute = path.absolute()
+    for component in (absolute, *absolute.parents):
+        if component.is_symlink():
+            raise RuntimeError("GENESIS_STATE_PATH_ANCESTOR_MUST_NOT_BE_SYMLINK")
+
 def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
@@ -55,6 +61,7 @@ def initialize_genesis(
 ) -> dict[str, Any]:
     """Create/load signed local genesis without networking or known peers."""
     root = Path(state_dir)
+    _reject_symlink_ancestors(root)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if root.is_symlink() or not root.is_dir():
         raise RuntimeError("GENESIS_STATE_DIR_MUST_BE_LOCAL_DIRECTORY")
