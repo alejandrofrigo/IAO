@@ -2005,3 +2005,20 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - PR #488 exact latest head is 9aacf305761096a0dd25ad6c734ee42f311d7046. The first native Rust failure was specifically cargo fmt --check (import ordering and assertion wrapping), not a compile/runtime failure. Corrected both formatting differences and pushed the new head. Native workflow push run 53021894720 and PR run 53021901108 are queued; the exact-head Rust 1.91 job is now in progress/queued in the check-runs API. No Rust compile, Clippy, test, or release-build success is claimed yet.
 - PR #451–#461 dependency chain remains blocked by specific mobile failures and dirty bases; the checkpoint above records the per-PR state. No bulk merge or bypass was attempted.
 - No workflow was intentionally cancelled by this work; all observed schedule runs continue on their configured cadence. No deployment, release, paid hosting or central service was activated.
+
+
+## Deployment resumption — 2026-12-31T19:05Z — external persistent target still absent
+
+### Live reconciliation
+- Live default branch `main` HEAD: `fa7d75879432a84514c899d64e60600d3cba8732` (confirmed by repository commit search and current Actions runs).
+- Six integration merges recorded above remain the latest mainline changes. Main post-merge CI/quality/mobile/container/public-discovery workflows are still active or completed; do not infer runtime deployment from them.
+- PR #488 remains draft/open, head `9aacf305761096a0dd25ad6c734ee42f311d7046`, stacked on #457. Native Rust run [53021901108](https://github.com/alejandrofrigo/IAO/actions/runs/53021901108) failed; mobile run [53021901167](https://github.com/alejandrofrigo/IAO/actions/runs/53021901167) failed; quality [53021901123](https://github.com/alejandrofrigo/IAO/actions/runs/53021901123) succeeded. Other CI/container jobs were still active. No merge or deployment.
+
+### Persistent external deployment evidence
+- Historical deployment workflow [52869316436](https://github.com/alejandrofrigo/IAO/actions/runs/52869316436), workflow path `.github/workflows/iaogpt-persistent-onion-deploy.yml`, ran against old SHA `e1cd029f5d90ef81aa2fd36ac9821ecb804a8b36`.
+- Build/publish OCI job [163670550758] succeeded; deploy job [163672189101] concluded success only because it wrote an explicit blocked summary and exited after `BLOCKED_PERSISTENT_PEER_HOST_NOT_CONFIGURED`.
+- Deploy job log shows empty `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KEY`, `DEPLOY_KNOWN_HOSTS`, and `STATE_VOLUME`. It explicitly states no independently operated persistent host is configured and that ephemeral GitHub runners are not persistent federation peers.
+- Therefore no external runtime was deployed by that run. This is not evidence of a live public federation.
+
+### Exact next action
+- Wait for the user to identify/authorize a persistent, Internet-reachable machine as the first replaceable deployment target. Do not request private keys in chat; configure its SSH identity through protected repository secrets and validate the persistent state volume out of band. Do not provision paid hosting or make any vendor indispensable. Until a target and secure connection details exist, do not claim or trigger a real external deployment; preserve all scheduled workflows.
