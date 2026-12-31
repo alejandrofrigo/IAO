@@ -396,7 +396,14 @@
       const api = window.IAOGPT_LIBP2P_BROWSER;
       if (!api?.createNode || typeof api.multiaddr !== "function") throw new Error("LIBP2P_BROWSER_RUNTIME_UNAVAILABLE");
       const node = await api.createNode();
-      await node.handle("/iaogpt/federation/1.0.0", async ({ stream, connection }) => {
+      await node.handle("/iaogpt/federation/1.0.0", async (handlerContext = {}) => {
+        const contextKeys = handlerContext && typeof handlerContext === "object" ? Object.keys(handlerContext).sort() : [];
+        this.onStatus({ state: "LIBP2P_CONTROL_HANDLER_INVOKED", contextKeys });
+        const { stream, connection } = handlerContext;
+        if (!stream || !connection?.remotePeer) {
+          this.onStatus({ state: "LIBP2P_CONTROL_HANDLER_CONTEXT_INVALID", hasStream: Boolean(stream), hasConnection: Boolean(connection) });
+          throw new Error("LIBP2P_CONTROL_HANDLER_CONTEXT_INVALID");
+        }
         const remoteLibp2pPeerId = connection.remotePeer.toString();
         this.onStatus({
           state: "LIBP2P_CONTROL_HANDLER_OPEN",
@@ -634,6 +641,7 @@
       });
       const signedHello = await this.createSignedHello(peerId);
       const stream = await withTimeout(this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0", { runOnLimitedConnection: true }), 15000, "LIBP2P_HELLO_STREAM_TIMEOUT");
+      this.onStatus({ state: "LIBP2P_CONTROL_STREAM_NEGOTIATED", remoteLibp2pPeerId: connection.remotePeer.toString(), protocol: stream.protocol || null, direction: stream.direction || null, readStatus: stream.readStatus || null, remoteWriteStatus: stream.remoteWriteStatus || null });
       await sendLibp2pStreamChunks(stream, [encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))], 10000, "LIBP2P_HELLO_SEND_TIMEOUT");
       const responseChunks = [];
       let responseTotal = 0;
