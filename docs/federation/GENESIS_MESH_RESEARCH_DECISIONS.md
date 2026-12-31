@@ -206,3 +206,28 @@ A second source/code cross-check on 2026-12-31 produced a more actionable findin
 - Exact py-libp2p v0.8.3 DHT source: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/kad_dht/kad_dht.py
 - Exact py-libp2p v0.8.3 routing table source: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/kad_dht/routing_table.py
 - Release notes: https://py-libp2p.readthedocs.io/en/stable/release_notes.html
+
+
+## 10. Corrections from the pinned DHT and transport source audit
+
+### Kademlia subnet diversity is already partially active by default
+- The exact `v0.8.3` source `libp2p/kad_dht/common.py` defines `MAX_PEERS_PER_SUBNET = 2` (blob `a1b75a7e3527d797a60e0fbd8efbc1d0d59596cc`). `KadDHT` passes its default `max_peers_per_subnet=None` into `RoutingTable`; the routing table resolves `None` to that constant. Therefore the per-bucket diversity cap is active by default: at most two peers per globally routable IPv4 /24 or IPv6 /48 in each bucket.
+- The pinned source explicitly exempts loopback, private, CGNAT, link-local, documentation, DNS-named and relayed addresses from this IP-literal grouping. The separate table-wide cap defaults to 0 (disabled). IAOGPT does not pass explicit values, so do not report that subnet diversity is wholly disabled; report the precise per-bucket default and the disabled table-wide cap.
+- This is a routing-table concentration control, not a guarantee against Sybil/eclipse attacks and not an identity/admission policy. Test address ordering, multi-homed peers, public subnet concentration, CGNAT populations and relayed peers before changing it.
+
+### WebRTC-Direct maturity correction
+- The earlier broad statement that py-libp2p WebRTC-Direct interop was only a py↔py prototype is too broad for the pinned v0.8.3 release. Its release notes report js-libp2p WebRTC-Direct interop tests using `@libp2p/webrtc 7.0.2`, with Python and JavaScript dialing each other using both v1 and v2 flows: https://py-libp2p.readthedocs.io/en/stable/release_notes.html
+- The same release notes distinguish this spec-path WebRTC-Direct transport from the optional HTTP `POST /sdp` developer harness, which remains experimental and py↔py only. The dialer still defaults to v1 for compatibility; v2 is opt-in. Therefore the accurate status is: cross-implementation WebRTC-Direct v1/v2 tests exist in upstream py-libp2p; the HTTP SDP harness is not a production signaling path; IAOGPT's own browser/runtime path still requires its own end-to-end qualification. Do not claim browser-to-browser federation solely from upstream interop tests.
+- py-libp2p v0.8.3 also reports cross-implementation testing for the GossipSub v1.3 extensions mechanism, including go-libp2p, rust-libp2p and py-libp2p. IAOGPT still advertises only v1.1, so this upstream capability is not active in the IAOGPT bus.
+
+### Corrected engineering decisions
+1. Keep the current Kademlia per-bucket default of two unless adversarial and honest-network tests justify a change; expose the effective value in diagnostics so operators can understand peer rejection.
+2. Keep the table-wide subnet cap disabled until measurements justify it; it is a separate control from the existing per-bucket default.
+3. Re-evaluate IAOGPT's browser WebRTC path against upstream WebRTC-Direct v1/v2 interoperability tests, but do not replace the current transport or signaling flow until IAOGPT-specific cross-runtime and network tests pass.
+4. Keep GossipSub v1.1 production negotiation until IAOGPT-specific score configuration and mixed-version interoperability are tested. Upstream extension support is not equivalent to IAOGPT activation.
+
+### Primary source references
+- Exact pinned Kademlia constants: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/kad_dht/common.py
+- Exact pinned routing-table implementation: https://github.com/libp2p/py-libp2p/blob/v0.8.3/libp2p/kad_dht/routing_table.py
+- py-libp2p release notes, subnet diversity: https://py-libp2p.readthedocs.io/en/stable/release_notes.html
+- py-libp2p release notes, WebRTC-Direct interop and GossipSub extension interop: https://py-libp2p.readthedocs.io/en/stable/release_notes.html
