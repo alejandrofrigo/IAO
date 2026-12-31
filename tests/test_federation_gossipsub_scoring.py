@@ -8,6 +8,10 @@ production reputation parameters or membership rules.
 import math
 from types import SimpleNamespace
 
+import pytest
+
+pytest.importorskip("libp2p", reason="py-libp2p is an optional P2P extra")
+
 from libp2p.pubsub.gossipsub import PROTOCOL_ID_V11
 from libp2p.pubsub.score import PeerScorer, ScoreParams, TopicScoreParams
 
