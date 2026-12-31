@@ -61,3 +61,9 @@ def test_first_contact_never_enables_replication_or_storage_by_default():
     assert env["IAO_LIBP2P_CONSENT"] == "0"
     assert env.get("IAO_EDGE_ADMISSION_ENABLED") is None
     assert env.get("IAO_EDGE_REPLICATION_ENABLED") is None
+
+
+def test_network_launcher_imports_the_daemon_loader():
+    source = MODULE_PATH.read_text(encoding="utf-8")
+    assert "import importlib" in source
+    assert 'importlib.import_module("iao_libp2p_federation_node")' in source
