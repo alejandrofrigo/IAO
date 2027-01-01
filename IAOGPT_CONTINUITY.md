@@ -2241,3 +2241,25 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 ### Next exact action
 
 Fetch the current PR #488 head and exact changed file contents (verify branch/head ancestry first), correct only the rustfmt import ordering, rerun Rust fmt/tests/Clippy/release build and the mobile consent-state test on the exact new head. Preserve draft status and all existing cycles; do not merge until both failures are resolved and all required checks pass. In parallel, keep the public discovery zero-peer state explicit and continue the separately scoped Genesis Solo/phone network-only work; storage remains unconsented.
+
+
+## Resumption update — 2027-01-01T19:55:00Z
+
+### Live repository and Android Genesis Solo qualification
+
+- Live `main` HEAD verified: `fa7d75879432a84514c899d64e60600d3cba8732` — https://github.com/alejandrofrigo/IAO/commit/fa7d75879432a84514c899d64e60600d3cba8732.
+- PR #489 remains open/draft, branch `build/android-apk-qualification-20261231`, head `5c89db90b2565d1c039f5cebfb7f975f151ae96b`: https://github.com/alejandrofrigo/IAO/pull/489.
+- PR #491 remains open/draft, stacked on #489, branch `build/android-identity-symlink-fix-20261231`, current head `c8f84ae8207aba678517cd878b8511e0c3283c74`: https://github.com/alejandrofrigo/IAO/pull/491.
+- Android workflow run #53186850807 completed success on the current PR #491 head. All 15 Android job steps succeeded, including Rust host bindings, arm64/x86_64 native builds, Gradle unit tests, Android 15 emulator install/launch, UI dump asserting the publisher-key prompt is hidden, check that P2P service remains stopped without owner consent, ABI packaging verification, and artifact upload. Run: https://github.com/alejandrofrigo/IAO/actions/runs/53186850807.
+- Android debug APK artifact #18421044467, `iaogpt-android-edge-debug`, size 15,202,348 bytes, SHA-256 `c8b1d859844e1357970bb3607a7c0757424a8f301b8be66f9631e0802c3b6865`, expires 2027-01-31: https://github.com/alejandrofrigo/IAO/actions/runs/53186850807/artifacts/18421044467.
+- Same head CI runs all completed successfully: IAO CI #53186850802 (Python 3.12 and 3.13), quality gate #53186850841, persistent worker contract #53186850832, mobile browser integration #53186850797, container build qualification #53186850798. Each run is associated with commit `c8f84ae8207aba678517cd878b8511e0c3283c74`.
+- MainActivity network-only flow generates/loads the device's Ed25519 seed locally, signs owner network consent, and starts the P2P service. The publisher key is hidden unless separate storage opt-in is selected. Storage/compute/inference remain outside network-only consent.
+- The Android service starts a local Swarm after explicit owner consent. The app still presents a manual peer multiaddress field for connecting to another peer; no currently verified global IAOGPT bootstrap/rendezvous route was established by this qualification. A single phone can start Genesis Solo locally; this evidence does not establish a live multi-peer global federation.
+- Physical phone install/activation and local identity persistence on the user's device are not yet verified. Emulator success is not physical-device accreditation. Do not claim the phone is already accredited.
+- No PR was merged, no release was published, and no existing scheduled workflow was changed or interrupted.
+
+### Exact next action
+
+1. Deliver the verified debug APK artifact for physical-device qualification, then verify the owner's activation outcome and device-generated PeerID/status without requesting the publisher key or storage permission.
+2. In parallel, continue the P2P bootstrap/discovery vertical slice using replaceable peer routes and Genesis Solo as the initial node; do not invent or hard-code a central bootstrap authority.
+3. Keep PR #489/#491 draft until their dependency chain and full required checks are reconciled; do not treat emulator qualification as public federation deployment.
