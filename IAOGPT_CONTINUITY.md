@@ -2263,3 +2263,9 @@ Fetch the current PR #488 head and exact changed file contents (verify branch/he
 1. Deliver the verified debug APK artifact for physical-device qualification, then verify the owner's activation outcome and device-generated PeerID/status without requesting the publisher key or storage permission.
 2. In parallel, continue the P2P bootstrap/discovery vertical slice using replaceable peer routes and Genesis Solo as the initial node; do not invent or hard-code a central bootstrap authority.
 3. Keep PR #489/#491 draft until their dependency chain and full required checks are reconciled; do not treat emulator qualification as public federation deployment.
+
+
+### Follow-up — PR evidence synchronized
+
+- PR #491 description was updated after the current-head CI results were verified. It now records all six successful workflow runs, the Android artifact ID and SHA-256, and the explicit evidence boundary (emulator qualification is not physical-phone accreditation or global federation proof).
+- PR #491 remains draft and unmerged; base is PR #489's branch. No change was made to `main`.
