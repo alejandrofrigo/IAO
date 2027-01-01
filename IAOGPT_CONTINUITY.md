@@ -2122,3 +2122,34 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - Confirmed Android app `minSdk=26`; Android's official API reference documents `Files.isSymbolicLink(Path)` as added in API 26, so the new identity guard is compatible with the declared minimum API. Reference: https://developer.android.com/reference/java/nio/file/Files.
 - Physical phone behavior, network-only invitation acceptance, live authenticated P2P connectivity, and node activation remain unverified. Storage permission remains unrequested and disabled.
 - Next exact action: poll run 53094380452; once complete, inspect emulator and ABI outcomes, retrieve/hash the APK artifact, and then require the user's physical-device network-only retest before claiming Node 1 is operational.
+
+
+## Android qualification repair — 2027-01-01
+
+### Live reconciliation
+- Re-read this checkpoint and reconciled the repository: live `main` HEAD is `fa7d75879432a84514c899d64e60600d3cba8732` (PR #487). No changes were made to `main`.
+- PR #491 remains draft/open/unmerged, base `build/android-apk-qualification-20261231`, head now `bfe74a3eca59c9ef8ac2ed91900178f30ecb7165`. Its only changed product source remains `mobile/android/app/src/main/java/org/iaogpt/edge/EdgeIdentity.kt`; its workflow is `.github/workflows/android-edge-client.yml`.
+- The repository currently has many other open proposals across browser federation, native Iroh/Mainline, autonomy and evidence qualification. They are not all proven defects and must be triaged by dependency and test evidence, not mass-merged or mass-closed.
+
+### Root cause from Android run 53094380452
+- Retrieved and inspected full job log `164412963080`. The emulator did **not** remain ADB-offline: Android 15 boot completed; APK install returned `Success`; explicit MainActivity start returned `Starting: Intent`; ActivityManager subsequently started process `org.iaogpt.edge` (PID 3399).
+- The qualification script was incorrectly split into separate `/usr/bin/sh -c` invocations by the emulator action. It assigned `APP_PID` on one line and read it on the next line, where shell-local state no longer existed. The 30-second process polling also ended just before ActivityManager started the app. The previous diagnosis that ADB-offline was the decisive final failure was incomplete; logs show the emulator eventually booted and the immediate gate defect was shell process isolation plus a too-short launch window.
+- This is a CI qualification-script defect, not evidence that the Android app itself crashed. The log excerpt did not show an app fatal exception or `UnsatisfiedLinkError`; do not infer physical-device success.
+
+### Isolated correction and current validation
+- Updated only `.github/workflows/android-edge-client.yml` on the PR #491 branch:
+  - Run install, `am start -W`, PID polling, and all consent/crash/native-library assertions inside one shell invocation so variables remain in scope.
+  - Increase app-process polling from 30 to 60 seconds.
+  - Set documented emulator boot timeout to 1200 seconds to accommodate the unusually slow TCG boot observed in the job logs.
+- Commit: `bfe74a3eca59c9ef8ac2ed91900178f30ecb7165`; workflow blob `3ed8db0858048833f38b07ee763b4e913171aba6`.
+- Exact-head validation has started:
+  - Android run [53100127706](https://github.com/alejandrofrigo/IAO/actions/runs/53100127706), job `164431040703`: in progress at inspection; toolchain setup underway.
+  - A second Android run [53100123460](https://github.com/alejandrofrigo/IAO/actions/runs/53100123460), job `164431027050`, is also in progress for the same head; preserve both attempts rather than cancelling active work.
+  - Quality gate [53100127761](https://github.com/alejandrofrigo/IAO/actions/runs/53100127761), CI [53100127705](https://github.com/alejandrofrigo/IAO/actions/runs/53100127705), and mobile browser integration [53100127696](https://github.com/alejandrofrigo/IAO/actions/runs/53100127696) are in progress.
+- No new APK artifact, successful emulator qualification, physical-device retest, live P2P connection, or active Node 1 is accredited yet. Storage remains unconsented and must remain disabled.
+
+### Next exact action
+1. Poll both Android runs for completion. Inspect the emulator script outcome, process PID, no-service-without-consent assertion, ABI verification, and artifact.
+2. If qualification passes, download and hash the new APK; provide it for owner-controlled installation and ask for only the network-only invitation retest already authorized.
+3. If it fails, use the exact new log to isolate the next runtime defect. Do not merge PR #491 or claim Node 1 operational until physical-device evidence shows the identity path accepted and an authenticated P2P connection is established.
+4. Separately triage the open native federation and autonomy proposals by dependency graph and executable tests. Do not promise that all repository-wide limitations can be eliminated in one change.
