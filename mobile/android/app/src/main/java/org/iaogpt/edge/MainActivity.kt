@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -68,10 +69,18 @@ class MainActivity : Activity() {
                 "Cada permiso es independiente y puedes pausar o revocar la participación."
             textSize = 16f
         }
+        // A publisher trust key belongs only to the separate optional storage flow.
+        // Never show it during network-only onboarding: this device generates its own
+        // Ed25519 identity locally and signs its own network consent.
+        val storageOptIn = CheckBox(this).apply {
+            text = "Quiero habilitar almacenamiento opcional (requiere permisos y verificación adicionales)."
+            isChecked = false
+        }
         val publisherKey = EditText(this).apply {
-            hint = "Clave pública Ed25519 del publicador (64 caracteres hex)"
+            hint = "Clave pública Ed25519 del publicador de almacenamiento de confianza (64 caracteres hex)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
+            visibility = View.GONE
         }
         val networkConsent = CheckBox(this).apply {
             text = "Autorizo conexiones P2P e intercambio de identidad por Internet (1 Mbps declarado; limitación técnica efectiva aún no acreditada; sin almacenamiento, cómputo ni inferencia)."
@@ -80,6 +89,7 @@ class MainActivity : Activity() {
         val batteryConsent = CheckBox(this).apply {
             text = "Para almacenamiento opcional: permito consumo adicional de batería; el nodo se pausará por debajo del 35%."
             isChecked = false
+            visibility = View.GONE
         }
         val status = TextView(this).apply { textSize = 14f }
         fun refresh(message: String? = null) {
@@ -121,6 +131,7 @@ class MainActivity : Activity() {
                         refresh("Concede notificaciones para activar el nodo visible y vuelve a aceptar la invitación.")
                         return@setOnClickListener
                     }
+                    // This identity is generated on-device; no publisher trust key is used in network-only mode.
                     seed = identity.loadOrCreateSeed()
                     val signedConsent = EdgeNetworkConsent.create(seed, bandwidthBps = 1_000_000L)
                     participation.enableNetworkOnlyByOwnerAction(signedConsent)
@@ -157,7 +168,8 @@ class MainActivity : Activity() {
         }
 
         val enable = Button(this).apply {
-            text = "Aceptar y activar almacenamiento"
+            text = "Aceptar almacenamiento opcional"
+            isEnabled = false
             setOnClickListener {
                 var seed: ByteArray? = null
                 try {
@@ -201,6 +213,19 @@ class MainActivity : Activity() {
                 } finally {
                     seed?.fill(0)
                 }
+            }
+        }
+
+        storageOptIn.setOnCheckedChangeListener { _, enabled ->
+            publisherKey.visibility = if (enabled) View.VISIBLE else View.GONE
+            batteryConsent.visibility = if (enabled) View.VISIBLE else View.GONE
+            enable.isEnabled = enabled
+            if (!enabled) {
+                publisherKey.text.clear()
+                batteryConsent.isChecked = false
+                status.text = "Modo solo red: no se requiere clave pública de un publicador. Almacenamiento y cómputo permanecen desactivados."
+            } else {
+                status.text = "Almacenamiento opcional seleccionado. La clave solicitada corresponde al publicador de confianza, no a la identidad de este teléfono."
             }
         }
 
@@ -250,6 +275,7 @@ class MainActivity : Activity() {
             setPadding(32, 32, 32, 32)
             addView(title)
             addView(details)
+            addView(storageOptIn)
             addView(publisherKey)
             addView(networkConsent)
             addView(acceptNetwork)
