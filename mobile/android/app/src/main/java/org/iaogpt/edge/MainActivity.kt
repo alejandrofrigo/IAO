@@ -131,6 +131,7 @@ class MainActivity : Activity() {
                         refresh("Concede notificaciones para activar el nodo visible y vuelve a aceptar la invitación.")
                         return@setOnClickListener
                     }
+                    // This identity is generated on-device; no publisher trust key is used in network-only mode.
                     seed = identity.loadOrCreateSeed()
                     val signedConsent = EdgeNetworkConsent.create(seed, bandwidthBps = 1_000_000L)
                     participation.enableNetworkOnlyByOwnerAction(signedConsent)
