@@ -2227,3 +2227,17 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 2. Keep #475's direct WebRTC DataChannel result separate from libp2p Circuit Relay. Re-run a dedicated libp2p control-stream test that requires handler invocation, authenticated libp2p remote PeerID binding, signed request/response, and no Nostr payload fallback.
 3. Once the native Mainline service passes local tests, document public reachability as a separate operator-provided evidence requirement; do not claim a distributed address-index network until independently reachable nodes announce/resolve records.
 4. Preserve all existing workflows and update this checkpoint after the next meaningful code/test result.
+
+
+## Live reconciliation — 2027-01-01T14:06Z
+
+- Re-read the continuity checkpoint from `ops/iaogpt-continuity`; current checkpoint blob SHA before this update: `88730bb8238f69bedc1b210efe99f31c7db9a04c`.
+- Live `main` HEAD remains `fa7d75879432a84514c899d64e60600d3cba8732` (#487). Latest ten commits show no later main commit.
+- Exact-main push workflows: IAO CI [53021870271](https://github.com/alejandrofrigo/IAO/actions/runs/53021870271), quality [53021870332](https://github.com/alejandrofrigo/IAO/actions/runs/53021870332), mobile [53021870309](https://github.com/alejandrofrigo/IAO/actions/runs/53021870309), container [53021870422](https://github.com/alejandrofrigo/IAO/actions/runs/53021870422), and Pages [53021870349](https://github.com/alejandrofrigo/IAO/actions/runs/53021870349) completed successfully. Public P2P discovery [53021870298](https://github.com/alejandrofrigo/IAO/actions/runs/53021870298) also completed as a workflow, but its artifact remains `BOOTSTRAP_UNAVAILABLE`: zero routes, connected bootstrappers, discovered peers, authenticated connections, and persisted peers; AutoNAT `UNKNOWN`. This is no active Internet peer path.
+- PR #488 remains draft/open/unmerged. Its Rust workflow [53021901108](https://github.com/alejandrofrigo/IAO/actions/runs/53021901108), job `164176907134`, failed only at `cargo fmt --check` due to import ordering in `native/iroh-mainline/src/main.rs`; tests, Clippy and release build were skipped. This exact failure is confirmed by the job log. The separate mobile run [53021901167](https://github.com/alejandrofrigo/IAO/actions/runs/53021901167) was previously recorded as failing because the new-chat consent and invitation state were null; no consent gate should be weakened.
+- PR #475 remains draft. Its prior cross-runner evidence is explicitly WebRTC DataChannel with `persisted=false`, not proven libp2p Circuit Relay application transport or durable remote storage. Its latest PR description records a new diagnostic objective; inspect its latest exact-head run before drawing a new conclusion.
+- No source code, main branch, scheduled workflow, deployment, secret, or external resource was changed in this inspection. No new peer admission or federation progress is accredited.
+
+### Next exact action
+
+Fetch the current PR #488 head and exact changed file contents (verify branch/head ancestry first), correct only the rustfmt import ordering, rerun Rust fmt/tests/Clippy/release build and the mobile consent-state test on the exact new head. Preserve draft status and all existing cycles; do not merge until both failures are resolved and all required checks pass. In parallel, keep the public discovery zero-peer state explicit and continue the separately scoped Genesis Solo/phone network-only work; storage remains unconsented.
