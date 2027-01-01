@@ -66,12 +66,7 @@ jobs:
           script: |
             adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -n org.iaogpt.edge/.MainActivity
-            APP_PID=""
-            for attempt in $(seq 1 30); do
-              APP_PID="$(adb shell pidof org.iaogpt.edge | tr -d '\r')"
-              if [ -n "$APP_PID" ]; then break; fi
-              sleep 1
-            done
+            APP_PID=""; attempt=0; while [ "$attempt" -lt 30 ] && [ -z "$APP_PID" ]; do APP_PID="$(adb shell pidof org.iaogpt.edge | tr -d '\r')"; attempt=$((attempt + 1)); [ -n "$APP_PID" ] || sleep 1; done
             if [ -z "$APP_PID" ]; then echo "Android app process did not become alive within 30 seconds; recent device logs follow"; adb logcat -d -t 500; false; fi
             echo "Android app process is alive with PID $APP_PID"
             sleep 5
