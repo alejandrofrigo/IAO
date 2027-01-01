@@ -2153,3 +2153,14 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 2. If qualification passes, download and hash the new APK; provide it for owner-controlled installation and ask for only the network-only invitation retest already authorized.
 3. If it fails, use the exact new log to isolate the next runtime defect. Do not merge PR #491 or claim Node 1 operational until physical-device evidence shows the identity path accepted and an authenticated P2P connection is established.
 4. Separately triage the open native federation and autonomy proposals by dependency graph and executable tests. Do not promise that all repository-wide limitations can be eliminated in one change.
+
+
+## Android emulator qualification success and APK candidate — 2027-01-01T06:42Z
+
+- Exact PR #491 head remains `bfe74a3eca59c9ef8ac2ed91900178f30ecb7165`; PR remains draft/open/unmerged. No change to `main`.
+- Android run [53100127706](https://github.com/alejandrofrigo/IAO/actions/runs/53100127706), job `164431040703`, completed SUCCESS. Confirmed steps: Rust host/UniFFI, Android ARM64 and x86_64 native libraries, APK assembly, Android 15 emulator install and launch, process/consent/runtime assertions, native ABI verification, APK artifact publication, and final qualification enforcement.
+- Artifact `iaogpt-android-edge-debug`, ID `18386970696`, created 2027-01-01T06:41:16Z. GitHub ZIP digest: `sha256:b6d96dec1e246d99f91bc48953c2442698c99fb9d0692d21dd05e76e73ec5bfd`. Downloaded and extracted; APK `app-debug.apk`, 32,342,822 bytes, SHA-256 `65ad5f71b1c09fd38e8e37d38f5af76a39fcdc519ad4fd4bbdf28fb888123957`.
+- The second same-head Android run [53100123460](https://github.com/alejandrofrigo/IAO/actions/runs/53100123460), job `164431027050`, was still in emulator install/launch at the latest poll; preserve and poll it to completion.
+- Related exact-head checks: quality gate [53100127761](https://github.com/alejandrofrigo/IAO/actions/runs/53100127761), Python CI [53100127705](https://github.com/alejandrofrigo/IAO/actions/runs/53100127705), and mobile Chromium integration [53100127696](https://github.com/alejandrofrigo/IAO/actions/runs/53100127696) were reported successful in the preceding live poll.
+- This is now an emulator-qualified APK candidate and fixes the workflow's prior shell-scope/PID timing failure. It does not yet prove that the user's physical Android phone accepts the network-only invitation, nor that Node 1 has an authenticated live P2P peer. Storage remains unconsented; do not request it.
+- Exact next action: poll run 53100123460; then provide the verified APK to the user for owner-controlled installation and a network-only invitation retest. Keep PR #491 unmerged unless the user explicitly authorizes merging. Do not claim P2P or federation accreditation until device-side handshake evidence exists.
