@@ -2174,3 +2174,56 @@ Poll push runs `53010803393`, `53010803209`, `53010803195`, and `53010803169` fo
 - Emulator-qualified debug APK artifact from run 53100127706: ID 18386970696; ZIP SHA-256 b6d96dec1e246d99f91bc48953c2442698c99fb9d0692d21dd05e76e73ec5bfd; extracted APK SHA-256 65ad5f71b1c09fd38e8e37d38f5af76a39fcdc519ad4fd4bbdf28fb888123957. This is a debug build candidate, not a release-signed package.
 - Both runs establish emulator qualification only. Physical Android phone acceptance of the network-only invitation and a live authenticated P2P handshake remain unverified. Storage consent remains absent and disabled. Do not claim Node 1 active without device-side evidence.
 - Next: retain PR #491 unmerged; deliver the verified APK through the supported artifact flow when available and obtain owner-controlled physical-device retest. Continue Genesis Solo work independently; this physical-device check must not block unrelated development.
+
+
+## Research and live audit — 2027-01-01T14:10:00Z
+
+### Live main reconciliation
+
+- Latest repository commit query identifies current main HEAD as `fa7d75879432a84514c899d64e60600d3cba8732`, commit `Make public discovery smoke accept replaceable first-contact routes (#487)`, dated 2026-12-31. This supersedes the earlier checkpoint HEAD `484aaee...`.
+- Post-push workflow runs for that exact main SHA:
+  - IAO CI [53021870271](https://github.com/alejandrofrigo/IAO/actions/runs/53021870271): success.
+  - Quality gate [53021870332](https://github.com/alejandrofrigo/IAO/actions/runs/53021870332): success.
+  - Mobile browser [53021870309](https://github.com/alejandrofrigo/IAO/actions/runs/53021870309): success.
+  - Container qualification [53021870422](https://github.com/alejandrofrigo/IAO/actions/runs/53021870422): success.
+  - Pages [53021870349](https://github.com/alejandrofrigo/IAO/actions/runs/53021870349): success.
+  - Public P2P discovery [53021870298](https://github.com/alejandrofrigo/IAO/actions/runs/53021870298): workflow success, but the downloaded artifact reports `BOOTSTRAP_UNAVAILABLE`, zero configured first-contact routes, zero connected bootstrappers, zero discovered peers, zero authenticated connections, zero persisted peers, and AutoNAT `UNKNOWN`. Artifact ID 18353417884, SHA-256 `1934e7e29f1cd9a57248cfcc5807f2cd580cd7e13eb9b432854a37cd560866c3`. This is an important distinction: CI succeeded while the network observation had no peer path.
+- Current open PR inventory includes #491/#490/#489 (Android, secondary), #488 (native Mainline index), #485/#480 (GossipSub scoring), #483 (mobile identity test), #482/#481 (autonomous repair), #479 (protocol research), #475/#471/#470/#469 (browser transport chain), #474 (explicit-consent Genesis launcher), and #451–#461 (Iroh/Mainline chain). Keep iOS out of scope.
+
+### New primary research and architectural decisions
+
+- libp2p WebRTC Direct is a Candidate Recommendation (r2, 2026-06-20): https://github.com/libp2p/specs/blob/master/webrtc/webrtc-direct.md . It is a browser-to-public-node transport using UDP and a certificate hash; it is not the same as browser-to-browser WebRTC through a rendezvous/signaling exchange.
+- libp2p WebRTC browser-to-browser transport is separately specified: https://github.com/libp2p/specs/blob/master/webrtc/webrtc.md . It uses a relayed multiaddr and browser WebRTC. Keep this separate from WebRTC Direct and from arbitrary application DataChannels.
+- DCUtR is an active Stage 3A Recommendation (r1, 2021-11-20): https://github.com/libp2p/specs/blob/master/relay/DCUtR.md . Circuit Relay is a fallback/coordination path for hole punching; successful WebRTC ICE or a DataChannel must not be reported as a successful libp2p Circuit Relay handshake.
+- libp2p Kad-DHT is an active Stage 3A Recommendation (r2, 2022-12-09): https://github.com/libp2p/specs/blob/master/kad-dht/README.md . DHT server nodes must advertise and accept the Kademlia protocol; client-mode nodes query without polluting server routing tables. Value records and provider records have distinct semantics and expiration/republishing requirements.
+- IPFS DHT docs: https://docs.ipfs.tech/concepts/dht/ . Provider records advertise only the local provider; content addressing and provider discovery do not prove a remote durable replica. The IAOGPT design should require signed content hash, opt-in quota, provider self-advertisement, receipt, restart persistence, and retrieval after source loss.
+- GossipSub v1.0 is Stage 3A Recommendation; v1.1 is Candidate Recommendation; v1.2 is a Working Draft (r2, 2026-08-30): https://github.com/libp2p/specs/tree/master/pubsub/gossipsub . Keep the interoperable v1.1 baseline until v1.2's draft semantics and cross-runtime support are explicitly qualified. Python py-libp2p v0.8.3 scoring is not a substitute for application membership or identity.
+- Tor introduction protocol: https://spec.torproject.org/rend-spec/introduction-protocol.html . Onion introduction/rendezvous is a transport path, not a trust authority; Tor endpoints remain optional and operator-controlled.
+
+### Fresh cross-runner evidence audit — PR #475
+
+- PR #475 exact head `94c60f1878aab1d19e96b3053a2884c56b228687` has successful quality, Python CI, mobile, container and A/B workflow jobs (run [52978753612](https://github.com/alejandrofrigo/IAO/actions/runs/52978753612)); the relay-candidate probe itself failed but is marked continue-on-error.
+- Downloaded combined artifact ID 18335017565, SHA-256 `a94ad001e8b13e327b67377ed63dbe6948e50439c3da6e8c6eec0196f1113e6d`. Peer records explicitly label the data transport `webrtc-datachannel`; both report `LOCAL_STORAGE_PERSISTENCE` with `supported=true, persisted=false`.
+- Summary claims durable persistence/recovery, but the peer logs do not show a browser persistence success or a completed remote libp2p Circuit Relay stream. The PR diff explicitly sets `IAO_NOSTR_E2E_TRANSPORT=webrtc-datachannel`, makes the relay probe `continue-on-error`, and allows the A/B job to proceed without the relay probe. Therefore the successful run proves a WebRTC DataChannel test path with signed identity/consent artifacts, not the claimed libp2p Circuit Relay v2 data plane or persistent operator nodes.
+- Posted audit comment #8282813159 on PR #475 asking that the evidence labels and acceptance claims distinguish WebRTC DataChannel from libp2p Circuit Relay and require peer-level persistence/restart evidence before claiming durable recovery. PR remains draft.
+
+### Mainline and GossipSub follow-up
+
+- PR #488 adds an Iroh Mainline DHT server plus a replaceable UDP address-index service per participating native peer. It remains draft and is not publicly reachable/operationally deployed. Exact PR workflow run [53021901108](https://github.com/alejandrofrigo/IAO/actions/runs/53021901108): Rust job failed at `cargo fmt --check` because of import ordering in `native/iroh-mainline/src/main.rs`; build/tests/clippy did not run. Mobile job [53021901167](https://github.com/alejandrofrigo/IAO/actions/runs/53021901167) failed because the new-chat mobile test found the Ed25519 identity but `basic-consent` and `invitation-state` were null. Posted audit comment #8282813856 on PR #488. Do not merge until the formatting and real UI consent-state contract are corrected and full checks pass.
+- PR #485 enables bounded P4 invalid-message scoring on the actual py-libp2p GossipSub v1.1 wrapper; exact-head checks all succeeded, including dedicated scoring workflow [53017489888](https://github.com/alejandrofrigo/IAO/actions/runs/53017489888). It is stacked on test-only PR #480. This is a useful transport abuse gate, but does not establish identity, consent, membership, or capability authorization. Keep both drafts until ancestry, upstream scorer semantics and full validation are reviewed.
+- PR #474 provides a clean main-based Genesis launcher with offline Genesis Solo mode and explicit `--consent`; it is draft. It correctly makes bootstrap routes optional and never infers remote consent. A route is only a first-contact hint, not a trusted bootstrap authority.
+
+### Current exact blockers
+
+1. Current main public discovery has no configured operator-supplied bootstrap route: `BOOTSTRAP_UNAVAILABLE`; zero peer path. This is expected under the zero-default-bootstrap policy and is not fixed by inventing public peer IDs.
+2. No authorized persistent Linux host/volume or external operator consent is available in this run. No deployment, secrets, paid resources, or third-party systems were changed.
+3. Browser federation evidence has not yet demonstrated libp2p Circuit Relay application transport or durable peer storage. WebRTC DataChannel success must remain separately labeled.
+4. PR #488 native Mainline self-hosted index has not passed Rust formatting and mobile integration; no publicly reachable independently operated Mainline index service is evidenced.
+5. DHT durability still requires independently operated server-mode nodes, validated records/provider semantics, periodic refresh/republish, persistence across restart, and retrieval after source loss.
+
+### Next executable action
+
+1. Inspect and repair the exact failure in PR #488 on an isolated follow-up branch only after fetching its current head and full diff: fix Rust import ordering; trace why the new-chat consent test returns null (do not weaken the assertion or manufacture consent); run Rust fmt/tests/clippy plus mobile and full quality checks.
+2. Keep #475's direct WebRTC DataChannel result separate from libp2p Circuit Relay. Re-run a dedicated libp2p control-stream test that requires handler invocation, authenticated libp2p remote PeerID binding, signed request/response, and no Nostr payload fallback.
+3. Once the native Mainline service passes local tests, document public reachability as a separate operator-provided evidence requirement; do not claim a distributed address-index network until independently reachable nodes announce/resolve records.
+4. Preserve all existing workflows and update this checkpoint after the next meaningful code/test result.
