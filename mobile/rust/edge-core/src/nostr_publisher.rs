@@ -18,8 +18,8 @@ const EVENT_KIND: u64 = 30_078;
 const TOPIC_TAG: &str = "iaogpt-genesis-v1";
 const IDENTIFIER_TAG: &str = "iaogpt-genesis-bootstrap-v1";
 const ANNOUNCEMENT_SCHEMA: &str = "IAOGPT_GENESIS_BOOTSTRAP_V1";
-const ED25519_DOMAIN: &[u8] = b"IAOGPT_GENESIS_BOOTSTRAP_V1\\0";
-const NOSTR_KEY_DOMAIN: &[u8] = b"IAOGPT_NOSTR_BIP340_KEY_V1\\0";
+const ED25519_DOMAIN: &[u8] = b"IAOGPT_GENESIS_BOOTSTRAP_V1\0";
+const NOSTR_KEY_DOMAIN: &[u8] = b"IAOGPT_NOSTR_BIP340_KEY_V1\0";
 const MAX_TTL_MS: u64 = 120_000;
 const RENEWAL_INTERVAL: Duration = Duration::from_secs(90);
 
