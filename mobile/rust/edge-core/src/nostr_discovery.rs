@@ -12,6 +12,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 const EVENT_KIND: u64 = 30_078;
 const TOPIC_TAG: &str = "iaogpt-genesis-v1";
 const IDENTIFIER_TAG: &str = "iaogpt-genesis-bootstrap-v1";
+const ONION_IDENTIFIER_TAG: &str = "iaogpt-genesis-onion-bootstrap-v1";
 const SUBSCRIPTION_ID: &str = "iaogpt-genesis-bootstrap-v1";
 const MAX_RELAY_FRAME_BYTES: usize = 64 * 1024;
 const DEFAULT_RELAYS: [&str; 4] = [
@@ -61,7 +62,7 @@ fn subscription_request(now_seconds: u64) -> String {
         {
             "kinds": [EVENT_KIND],
             "#t": [TOPIC_TAG],
-            "#d": [IDENTIFIER_TAG],
+            "#d": [IDENTIFIER_TAG, ONION_IDENTIFIER_TAG],
             "since": now_seconds.saturating_sub(180)
         }
     ])
