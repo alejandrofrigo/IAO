@@ -58,14 +58,25 @@ class EdgeParticipationController(context: Context, private val transport: RustE
         fun enableAutoRenewForExistingConsent(context: Context, identity: EdgeIdentityStore): Boolean {
             val prefs = context.getSharedPreferences(CONSENT_PREFS, Context.MODE_PRIVATE)
             if (!prefs.getBoolean("network_opt_in", false) ||
-                prefs.getLong("expires_at", 0L) <= System.currentTimeMillis() / 1000L ||
                 !identity.hasExistingIdentity()) return false
             val encoded = decodeStoredConsent(prefs.getString("signed_consent", null)) ?: return false
             val seed = identity.loadOrCreateSeed()
             return try {
                 val publicKey = EdgeResourceOffer.publicKeyHex(seed)
-                verifyStoredConsent(encoded, publicKey) ?: return false
-                prefs.edit().putBoolean("network_auto_renew", true).commit()
+                val previous = verifyStoredConsent(encoded, publicKey) ?: return false
+                // The owner has now explicitly requested automatic continuation of
+                // this same network-only scope. Upgrade a recent signed legacy lease
+                // even if its short original expiry elapsed while the app was updated.
+                // A revoked/missing consent or an old (>7 day) document is never revived.
+                val now = System.currentTimeMillis() / 1000L
+                val issuedAt = previous.getLong("issued_at")
+                if (issuedAt > now + 60L || now - issuedAt > MAX_CONSENT_AGE_SECONDS + 300L) {
+                    return false
+                }
+                if (!prefs.edit().putBoolean("network_auto_renew", true).commit()) {
+                    return false
+                }
+                renewNetworkConsentIfNeeded(context, identity)
             } finally {
                 seed.fill(0)
             }
