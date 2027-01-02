@@ -155,8 +155,8 @@ class MainActivity : Activity() {
                     require(address.isNotEmpty() && address.contains("/p2p/")) {
                         "Introduce una multiaddress completa que termine en /p2p/PeerID."
                     }
-                    EdgeNodeService.dial(this@MainActivity, address)
-                    peerStatus.text = "Solicitud de conexión P2P enviada. Solo se comparte identidad de red; almacenamiento, CPU e inferencia siguen desactivados."
+                    EdgeNodeService.bootstrap(this@MainActivity, address)
+                    peerStatus.text = "Bootstrap P2P/DHT solicitado. Se guardará la dirección pública y se intentará incorporarse a Kademlia; esto aún no confirma una conexión autenticada."
                 } catch (failure: Exception) {
                     peerStatus.text = "No se pudo iniciar la conexión: ${failure.message ?: "multiaddress inválida"}"
                 }
