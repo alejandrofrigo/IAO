@@ -11,10 +11,11 @@ use std::{
 };
 
 use crate::{
-    dht_record_store::DurableRecordStore,
     protocol::{EdgeCodec, EDGE_FEDERATION_PROTOCOL},
     shard_store::ShardStore,
 };
+#[cfg(feature = "server-node")]
+use crate::dht_record_store::DurableRecordStore;
 use ed25519_dalek::{Signer, SigningKey};
 use futures::StreamExt;
 use libp2p::{
@@ -26,13 +27,18 @@ use std::path::PathBuf;
 use tokio::sync::mpsc as tokio_mpsc;
 use zeroize::{Zeroize, Zeroizing};
 
+#[cfg(feature = "server-node")]
+type EdgeDhtStore = DurableRecordStore;
+#[cfg(not(feature = "server-node"))]
+type EdgeDhtStore = kad::store::MemoryStore;
+
 #[derive(NetworkBehaviour)]
 struct EdgeBehaviour {
     identify: identify::Behaviour,
     mdns: mdns::tokio::Behaviour,
     ping: ping::Behaviour,
     edge: request_response::Behaviour<EdgeCodec>,
-    dht: kad::Behaviour<DurableRecordStore>,
+    dht: kad::Behaviour<EdgeDhtStore>,
     relay_client: relay::client::Behaviour,
     // Only the standalone server-node binary offers Circuit Relay v2 service.
     // Android remains a relay client and never exposes the phone as a relay.
@@ -187,24 +193,33 @@ impl EdgeNode {
             .lock()
             .map_err(|_| EdgeNodeError::StartFailed)?
             .clone();
-        let mut dht_identity_seed = self.identity_seed.to_vec();
-        let dht_peer_id = identity::Keypair::ed25519_from_bytes(&mut dht_identity_seed)
-            .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?
-            .public()
-            .to_peer_id();
-        dht_identity_seed.zeroize();
-        let dht_store_path = peer_cache_path
-            .as_ref()
-            .map(|path| path.with_extension("kad-record-store.json"))
-            .or_else(|| std::env::var_os("IAO_DHT_STORE_PATH").map(PathBuf::from))
-            .unwrap_or_else(|| {
-                std::env::current_dir()
-                    .unwrap_or_else(|_| PathBuf::from("/"))
-                    .join(format!(".state/iaogpt-kad-{dht_peer_id}.json"))
-            });
-        if !dht_store_path.is_absolute() {
-            return Err(EdgeNodeError::StoragePolicyRejected);
-        }
+        // Mobile Genesis Solo keeps DHT records in memory: network-only consent
+        // does not authorize a persistent DHT database or peer-address cache.
+        // Independently operated server nodes may opt into durable DHT storage.
+        #[cfg(feature = "server-node")]
+        let dht_store_path = {
+            let mut dht_identity_seed = self.identity_seed.to_vec();
+            let dht_peer_id = identity::Keypair::ed25519_from_bytes(&mut dht_identity_seed)
+                .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?
+                .public()
+                .to_peer_id();
+            dht_identity_seed.zeroize();
+            let path = peer_cache_path
+                .as_ref()
+                .map(|path| path.with_extension("kad-record-store.json"))
+                .or_else(|| std::env::var_os("IAO_DHT_STORE_PATH").map(PathBuf::from))
+                .unwrap_or_else(|| {
+                    std::env::current_dir()
+                        .unwrap_or_else(|_| PathBuf::from("/"))
+                        .join(format!(".state/iaogpt-kad-{dht_peer_id}.json"))
+                });
+            if !path.is_absolute() {
+                return Err(EdgeNodeError::StoragePolicyRejected);
+            }
+            path
+        };
+        #[cfg(not(feature = "server-node"))]
+        let dht_store_path = PathBuf::new();
 
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
@@ -1187,9 +1202,13 @@ fn build_swarm(
     let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
     seed.zeroize();
     let local_peer_id = keypair.public().to_peer_id();
-    // Open durable storage before entering the infallible behaviour factory.
-    // Startup fails closed if the local DHT snapshot cannot be loaded.
+    // Server nodes persist their own DHT records. Mobile Genesis Solo uses
+    // libp2p's bounded in-memory store so network-only consent never creates
+    // a durable DHT database on the phone.
+    #[cfg(feature = "server-node")]
     let record_store = DurableRecordStore::open(&dht_store_path, local_peer_id).map_err(|_| ())?;
+    #[cfg(not(feature = "server-node"))]
+    let record_store = kad::store::MemoryStore::new(local_peer_id);
     let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(
@@ -1206,9 +1225,9 @@ fn build_swarm(
             // Use an IAOGPT-specific Kademlia protocol. The libp2p default
             // is the public IPFS DHT protocol; joining it would mix unrelated
             // routing/provider records with this application's federation.
-            // Kademlia records and provider leases are persisted in a bounded,
-            // crash-safe store owned by this node. Content itself remains in the
-            // consent-gated ShardStore; provider records are pointers, not content.
+            // Server-node Kademlia records use a bounded crash-safe store. Mobile
+            // nodes use memory-only Kademlia; content remains in the separately
+            // consent-gated ShardStore and is never enabled by network consent.
             // No central database or rendezvous service is required.
             const DHT_RECORD_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
             const DHT_REPLICATION_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
