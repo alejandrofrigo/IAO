@@ -112,6 +112,7 @@ fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
 /// Verify an untrusted Nostr event and return its public libp2p multiaddress.
 /// The embedded Ed25519 descriptor is authoritative; the Nostr author and
 /// relay are only transport metadata and confer no membership or capabilities.
+#[uniffi::export]
 pub fn verify_bootstrap_event(
     event_json: String,
     expected_network_id: String,
@@ -177,13 +178,14 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
     use secp256k1::{Keypair, SecretKey};
 
-    fn signed_event(now: u64, address: &str, network_id: &str) -> String {
+    fn signed_event(now: u64, address_template: &str, network_id: &str) -> String {
         let identity = SigningKey::from_bytes(&[31u8; 32]);
         let public = identity.verifying_key().to_bytes();
         let mut protobuf_key = vec![0x08, 0x01, 0x12, 0x20];
         protobuf_key.extend_from_slice(&public);
         let peer_id = identity::PublicKey::try_decode_protobuf(&protobuf_key)
             .unwrap().to_peer_id().to_string();
+        let address = address_template.replace("{peer}", &peer_id);
         let body = json!({
             "schema": ANNOUNCEMENT_SCHEMA,
             "network_id": network_id,
@@ -208,75 +210,45 @@ mod tests {
         let (xonly, _) = XOnlyPublicKey::from_keypair(&keypair);
         let pubkey = xonly.serialize().iter().map(|b| format!("{b:02x}")).collect::<String>();
         let tags = json!([["t", DISCOVERY_TAG]]);
-        let created_at = now;
-        let event_id = Sha256::digest(
-            serde_json::to_vec(&json!([0, pubkey, created_at, EVENT_KIND, tags, content])).unwrap()
-        );
-        let id: [u8; 32] = event_id.into();
-        let message = Message::from_digest(id);
+        let event_id: [u8; 32] = Sha256::digest(
+            serde_json::to_vec(&json!([0, pubkey, now, EVENT_KIND, tags, content])).unwrap()
+        ).into();
+        let message = Message::from_digest(event_id);
         let event_signature = secp.sign_schnorr_no_aux_rand(&message, &keypair);
         json!({
-            "id": id.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "id": event_id.iter().map(|b| format!("{b:02x}")).collect::<String>(),
             "pubkey": pubkey,
-            "created_at": created_at,
+            "created_at": now,
             "kind": EVENT_KIND,
             "tags": tags,
             "content": content,
             "sig": event_signature.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>()
         }).to_string()
     }
-
     #[test]
     fn accepts_valid_event_with_ed25519_bound_public_peer_address() {
         let now = 1_800_000_000;
-        let event = signed_event(now, "/ip4/8.8.8.8/tcp/4001/p2p/12D3KooW...", "mesh-v1");
-        // Use a real PeerID from the descriptor generated inside signed_event.
-        let mut parsed: Value = serde_json::from_str(&event).unwrap();
+        let address = "/ip4/8.8.8.8/tcp/4001/p2p/{peer}";
+        let event = signed_event(now, address, "mesh-v1");
+        let parsed: Value = serde_json::from_str(&event).unwrap();
         let content: Value = serde_json::from_str(parsed["content"].as_str().unwrap()).unwrap();
-        let peer = content["peer_id"].as_str().unwrap().to_owned();
-        let address = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer}");
-        parsed["content"] = json!(serde_json::to_string(&{
-            let mut body = content;
-            body["multiaddr"] = json!(address.clone());
-            let mut unsigned = body.clone();
-            unsigned.as_object_mut().unwrap().remove("signature");
-            let identity = SigningKey::from_bytes(&[31u8; 32]);
-            let mut message = SIGNING_DOMAIN.to_vec();
-            message.extend_from_slice(&serde_json::to_vec(&unsigned).unwrap());
-            body["signature"] = json!(identity.sign(&message).to_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>());
-            body
-        }).unwrap());
-        // Re-sign the outer Nostr event after changing the descriptor.
-        let secret = SecretKey::from_slice(&[17u8; 32]).unwrap();
-        let secp = Secp256k1::new();
-        let keypair = Keypair::from_secret_key(&secp, &secret);
-        let (xonly, _) = XOnlyPublicKey::from_keypair(&keypair);
-        let pubkey = xonly.serialize().iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let tags = json!([["t", DISCOVERY_TAG]]);
-        let content = parsed["content"].as_str().unwrap();
-        let id: [u8;32] = Sha256::digest(serde_json::to_vec(&json!([0,pubkey,now,EVENT_KIND,tags,content])).unwrap()).into();
-        let message = Message::from_digest(id);
-        let sig = secp.sign_schnorr_no_aux_rand(&message,&keypair);
-        parsed["id"] = json!(id.iter().map(|b| format!("{b:02x}")).collect::<String>());
-        parsed["pubkey"] = json!(pubkey);
-        parsed["created_at"] = json!(now);
-        parsed["kind"] = json!(EVENT_KIND);
-        parsed["tags"] = tags;
-        parsed["sig"] = json!(sig.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>());
-        assert_eq!(verify_bootstrap_event(parsed.to_string(), "mesh-v1".into(), now), Some(address));
+        assert_eq!(
+            verify_bootstrap_event(event, "mesh-v1".into(), now),
+            Some(content["multiaddr"].as_str().unwrap().to_owned())
+        );
     }
 
     #[test]
     fn rejects_expired_or_private_bootstrap_addresses() {
         let now = 1_800_000_000;
-        let event = signed_event(now, "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooW...", "mesh-v1");
+        let event = signed_event(now, "/ip4/127.0.0.1/tcp/4001/p2p/{peer}", "mesh-v1");
         assert_eq!(verify_bootstrap_event(event, "mesh-v1".into(), now), None);
     }
 
     #[test]
     fn rejects_wrong_mesh_identifier() {
         let now = 1_800_000_000;
-        let event = signed_event(now, "/ip4/8.8.8.8/tcp/4001/p2p/12D3KooW...", "mesh-v1");
+        let event = signed_event(now, "/ip4/8.8.8.8/tcp/4001/p2p/{peer}", "mesh-v1");
         assert_eq!(verify_bootstrap_event(event, "other-mesh".into(), now), None);
     }
 }
