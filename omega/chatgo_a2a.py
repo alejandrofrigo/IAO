@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
@@ -86,6 +88,11 @@ class ChatGoA2AClient:
             raise ChatGoA2AError("CHATGO_A2A_RESPONSE_INVALID")
         return value
 
+    @property
+    def base_url(self) -> str:
+        """Return the configured origin without exposing the bearer token."""
+        return self._origin
+
     def discover(self) -> dict[str, Any]:
         """Fetch and validate the ChatGo A2A agent card."""
         card = self._request("GET", "/.well-known/agent-card.json")
@@ -141,14 +148,43 @@ class ChatGoA2AClient:
         }
 
 
+def _local_chatgo_credentials() -> tuple[str, str] | None:
+    """Discover a same-user ChatGo desktop listener from its saved config.
+
+    We deliberately do not enable ChatGo Web, change its token, or read its
+    runtime logs. Auto-discovery works only when the owner has already enabled
+    Web and saved a persistent token in ~/.chatgo/config.yaml.
+    """
+    path = Path.home() / ".chatgo" / "config.yaml"
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 262_144:
+            return None
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    enabled = re.search(r"(?m)^\\s*web_enabled\\s*:\\s*(true|yes|1)\\s*(?:#.*)?$", raw, re.I)
+    token_match = re.search(r"(?m)^\\s*web_token\\s*:\\s*(.*?)\\s*(?:#.*)?$", raw)
+    if not enabled or not token_match:
+        return None
+    token = token_match.group(1).strip()
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in {"'", '"'}:
+        token = token[1:-1]
+    if not token or token.lower() in {"null", "none", "~"} or len(token) > 8192:
+        return None
+    return "http://127.0.0.1:8422", token
+
+
 def client_from_environment() -> ChatGoA2AClient | None:
-    """Return an opt-in connector; absent endpoint means ChatGo is not enrolled."""
+    """Resolve explicit remote config first, then same-user local ChatGo config."""
     import os
 
     endpoint = os.environ.get("IAOGPT_CHATGO_A2A_URL", "").strip()
     token = os.environ.get("IAOGPT_CHATGO_A2A_TOKEN", "")
-    if not endpoint and not token:
+    if endpoint or token:
+        if not endpoint or not token:
+            raise ValueError("CHATGO_A2A_URL_AND_TOKEN_REQUIRED")
+        return ChatGoA2AClient(endpoint, token)
+    local = _local_chatgo_credentials()
+    if local is None:
         return None
-    if not endpoint or not token:
-        raise ValueError("CHATGO_A2A_URL_AND_TOKEN_REQUIRED")
-    return ChatGoA2AClient(endpoint, token)
+    return ChatGoA2AClient(*local)
