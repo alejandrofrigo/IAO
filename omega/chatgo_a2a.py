@@ -60,11 +60,12 @@ class ChatGoA2AClient:
             body, separators=(",", ":"), ensure_ascii=False, allow_nan=False
         ).encode("utf-8")
         headers = {
-            "Accept": "application/json",
+            "Accept": "application/a2a+json",
+            "A2A-Version": "1.0",
             "Authorization": f"Bearer {self._token}",
         }
         if data is not None:
-            headers["Content-Type"] = "application/json"
+            headers["Content-Type"] = "application/a2a+json"
         request = Request(url, data=data, headers=headers, method=method)
         try:
             with self._opener.open(request, timeout=self._timeout) as response:
