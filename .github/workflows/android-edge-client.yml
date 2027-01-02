@@ -1,0 +1,93 @@
+name: IAOGPT Android edge client
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "mobile/android/**"
+      - "mobile/rust/edge-core/**"
+      - ".github/workflows/android-edge-client.yml"
+  push:
+    branches: [main, 'feat/**', 'build/**', 'fix/**']
+    paths:
+      - "mobile/android/**"
+      - "mobile/rust/edge-core/**"
+      - ".github/workflows/android-edge-client.yml"
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Install Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;27.2.12479018
+      - name: Install Rust host and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu,aarch64-linux-android,x86_64-linux-android
+      - name: Build host library and generate Kotlin UniFFI bindings
+        working-directory: mobile/rust/edge-core
+        run: |
+          cargo build --lib
+          cargo run --bin uniffi-bindgen -- generate --library target/debug/libiaogpt_mobile_edge_core.so --language kotlin --out-dir ../../../mobile/android/app/src/main/java
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Android arm64 and x86_64 native libraries
+        working-directory: mobile/rust/edge-core
+        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../../mobile/android/app/src/main/jniLibs build --release --lib
+      - name: Assemble native Android client
+        working-directory: mobile/android
+        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
+      - name: Install and launch APK in Android 15 emulator
+        id: emulator_qualification
+        continue-on-error: true
+        uses: ReactiveCircus/android-emulator-runner@v2
+        env:
+          # Allow the action to boot with the TCG software CPU backend on runners without KVM.
+          ANDROID_I_WANT_MY_TCG: "yes"
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          force-avd-creation: true
+          script: |
+            adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk && adb shell am start -W -n org.iaogpt.edge/.MainActivity && { APP_PID=""; attempt=0; while [ "$attempt" -lt 60 ] && [ -z "$APP_PID" ]; do APP_PID="$(adb shell pidof org.iaogpt.edge | tr -d '\r')"; attempt=$((attempt + 1)); [ -n "$APP_PID" ] || sleep 1; done; if [ -z "$APP_PID" ]; then echo "Android app process did not become alive within 60 seconds; recent device logs follow"; adb logcat -d -t 500; false; fi; echo "Android app process is alive with PID $APP_PID"; sleep 5; adb shell uiautomator dump /sdcard/iao-window.xml >/dev/null; if adb shell cat /sdcard/iao-window.xml | grep -Fq "Clave pública Ed25519 del publicador de almacenamiento de confianza"; then echo "Publisher key prompt must remain hidden in network-only onboarding"; false; fi; if ! adb shell pidof org.iaogpt.edge >/dev/null; then echo "Android app process exited after launch; recent device logs follow"; adb logcat -d -t 500; false; fi; if adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then echo "P2P foreground service must remain stopped without prior owner consent"; false; fi; if adb logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge"; then echo "Android client crashed during launch"; false; fi; if adb logcat -d | grep -Fq "UnsatisfiedLinkError"; then echo "Android client failed to load a Rust native library"; false; fi; }
+      - name: Verify native P2P libraries are packaged for both Android ABIs
+        id: abi_verification
+        continue-on-error: true
+        working-directory: mobile/android
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$APK" | grep -F "lib/arm64-v8a/libiaogpt_mobile_edge_core.so"
+          unzip -l "$APK" | grep -F "lib/x86_64/libiaogpt_mobile_edge_core.so"
+      - name: Publish opt-in Android debug APK for physical-device qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-android-edge-debug
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Enforce emulator and ABI qualification results
+        if: always()
+        env:
+          EMULATOR_OUTCOME: ${{ steps.emulator_qualification.outcome }}
+          ABI_OUTCOME: ${{ steps.abi_verification.outcome }}
+        run: |
+          test "$EMULATOR_OUTCOME" = "success"
+          test "$ABI_OUTCOME" = "success"
