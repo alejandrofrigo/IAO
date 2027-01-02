@@ -37,6 +37,7 @@ class MainActivity : Activity() {
             val connections = intent.getIntExtra(EdgeNodeService.EXTRA_CONNECTIONS, 0)
             val remotePeers = intent.getStringArrayListExtra(EdgeNodeService.EXTRA_CONNECTED_PEERS).orEmpty()
             val evidence = intent.getStringArrayListExtra(EdgeNodeService.EXTRA_EVIDENCE)
+            val torStatus = intent.getStringExtra(EdgeNodeService.EXTRA_TOR_STATUS)
             if (evidence != null) {
                 if (evidence.isEmpty()) {
                     peerStatus.text = "Todavía no hay evidencia firmada: se requiere completar un handshake autenticado y, para acreditar hole punching, recibir el evento DCUtR."
@@ -52,7 +53,7 @@ class MainActivity : Activity() {
             }
             peerStatus.text = when {
                 error != null -> error
-                peerId != null -> "PeerID local: $peerId\nDirección de escucha: $listen\nConexiones autenticadas: $connections\nPeerIDs remotos autenticados: ${remotePeers.joinToString().ifBlank { "ninguno" }}"
+                peerId != null -> "PeerID local: $peerId\nTor: ${torStatus ?: "comprobando"}\nDirección de escucha: $listen\nConexiones autenticadas: $connections\nPeerIDs remotos autenticados: ${remotePeers.joinToString().ifBlank { "ninguno" }}"
                 else -> message ?: "Servicio P2P activo; esperando estado del Swarm."
             }
         }
