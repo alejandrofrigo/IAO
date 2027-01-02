@@ -193,11 +193,7 @@ class MainActivity : Activity() {
                         batteryMinPercent = 35,
                     )
                     val encodedOffer = EdgeResourceOffer.encodeOffer(signedOffer)
-                    participation.enableByOwnerAction(
-                        File(filesDir, "iaogpt-edge-shards"),
-                        encodedOffer,
-                        pinnedPublisherKey,
-                    )
+                    error("EDGE_STORAGE_NOT_IMPLEMENTED: el almacenamiento opcional no está disponible en esta versión; el modo solo red sigue siendo el único flujo operativo.")
                     // The service posts its visible notification before it starts the Swarm.
                     EdgeNodeService.start(this@MainActivity)
                     refreshPeerStatus()
@@ -206,7 +202,7 @@ class MainActivity : Activity() {
                             "requiere un peer autenticado, una réplica remota y un recibo firmado."
                     )
                 } catch (failure: Exception) {
-                    runCatching { participation.pauseAndRevoke() }
+                    runCatching { participation.revoke() }
                     offerFile.delete()
                     refresh("Activación rechazada; el nodo permanece desactivado. Motivo: ${failure.message ?: "error de verificación"}")
                     refreshPeerStatus()
