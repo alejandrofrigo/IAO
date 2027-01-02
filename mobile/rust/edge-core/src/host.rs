@@ -1687,7 +1687,9 @@ async fn run_swarm(
                             if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
                                 if let Ok(peer_id) = PeerId::from_str(address.to_string().rsplit('/').next().unwrap_or_default()) {
                                     if let Ok(peer_addr) = Multiaddr::from_str(peer) {
-                                        swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                        swarm.behaviour_mut()
+                                            .dht
+                                            .add_address(&peer_id, peer_addr);
                                         let _ = swarm.behaviour_mut().dht.bootstrap();
                                     }
                                 }
@@ -1838,7 +1840,9 @@ async fn run_swarm(
                         if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
-                        if let Some((hostname, onion_port, peer_id)) = parse_onion_bootstrap_address(&address) {
+                        if let Some((hostname, onion_port, peer_id)) =
+                            parse_onion_bootstrap_address(&address)
+                        {
                             if !onion_dial_routes.contains_key(&peer_id)
                                 && onion_dial_routes.len() < MAX_CACHED_BOOTSTRAP_PEERS
                             {
@@ -1866,7 +1870,9 @@ async fn run_swarm(
                         }
                         if let Ok(address) = Multiaddr::from_str(&address) {
                             let canonical = address.to_string();
-                            if !bootstrap_addresses.contains(&canonical) && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+                            if !bootstrap_addresses.contains(&canonical)
+                                && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                            {
                                 bootstrap_addresses.push(canonical.clone());
                                 if let Some(path) = peer_cache_path.as_ref() {
                                     let _ = persist_bootstrap_address(path, &canonical);
