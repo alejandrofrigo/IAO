@@ -33,7 +33,7 @@ fn decode_hex<const N: usize>(value: &str) -> Option<[u8; N]> {
     Some(output)
 }
 
-fn is_public_multiaddr(address: &Multiaddr) -> bool {
+pub(crate) fn is_public_multiaddr(address: &Multiaddr) -> bool {
     let components: Vec<_> = address.iter().collect();
     let mut public_transport = false;
     let mut public_transport_before_circuit = false;
