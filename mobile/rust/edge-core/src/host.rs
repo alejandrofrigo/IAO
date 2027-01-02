@@ -2394,9 +2394,18 @@ mod tests {
             signature.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
         );
         let serialized = serde_json::to_string(&record).unwrap();
-        assert!(verify_signed_connection_evidence(
+        let digest = verify_signed_connection_evidence(
             &serialized, &sender_peer, &receiver_peer
-        ).is_some());
+        ).expect("both signed descriptors and sender attestation verify");
+        let ack = handle_edge_request_from_peer(
+            serde_json::json!({"type":"edge.peer.evidence","evidence":serialized}),
+            &sender_peer,
+            &receiver_peer,
+            &receiver_seed,
+            &Arc::new(Mutex::new(None)),
+        );
+        assert_eq!(ack["type"], "edge.peer.evidence.accepted");
+        assert_eq!(ack["digest"], digest);
 
         let mut tampered = record;
         tampered["transport"] = serde_json::Value::String("quic".to_owned());
