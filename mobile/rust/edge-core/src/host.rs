@@ -251,7 +251,7 @@ impl EdgeNode {
                 return Err(EdgeNodeError::StartFailed);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = thread_command_tx.send(HostCommand::Stop);
+                let _ = stop_command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartTimeout);
             }
