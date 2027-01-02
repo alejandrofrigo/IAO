@@ -99,7 +99,11 @@ fn signed_event(identity_seed: &[u8], network_id: &str, multiaddr: &str) -> Opti
     let keypair = Keypair::from_secret_key(&secp, &secret);
     let (xonly, _) = XOnlyPublicKey::from_keypair(&keypair);
     let pubkey = hex(&xonly.serialize());
-    let identifier = if multiaddr.starts_with("/onion3/") { ONION_IDENTIFIER_TAG } else { IDENTIFIER_TAG };
+    let identifier = if multiaddr.starts_with("/onion3/") {
+        ONION_IDENTIFIER_TAG
+    } else {
+        IDENTIFIER_TAG
+    };
     let tags = json!([["d", identifier], ["t", TOPIC_TAG]]);
     let canonical_event =
         serde_json::to_vec(&json!([0, pubkey, now, EVENT_KIND, tags, content])).ok()?;
