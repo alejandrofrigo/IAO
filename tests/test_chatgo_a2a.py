@@ -63,6 +63,7 @@ class ChatGoA2ATests(unittest.TestCase):
         path, headers, _ = _Handler.requests[-1]
         self.assertEqual(path, "/.well-known/agent-card.json")
         self.assertEqual(headers["Authorization"], "Bearer test-secret")
+        self.assertEqual(headers["A2A-Version"], "1.0")
 
     def test_sends_only_text_message_to_a2a_endpoint(self) -> None:
         response = self.client.send_message("hello Genesis")
@@ -70,6 +71,8 @@ class ChatGoA2ATests(unittest.TestCase):
         path, headers, payload = _Handler.requests[-1]
         self.assertEqual(path, "/a2a/message:send")
         self.assertEqual(headers["Authorization"], "Bearer test-secret")
+        self.assertEqual(headers["A2A-Version"], "1.0")
+        self.assertEqual(headers["Content-Type"], "application/a2a+json")
         self.assertEqual(payload["message"]["role"], "user")
         self.assertEqual(payload["message"]["parts"], [{"text": "hello Genesis"}])
 
