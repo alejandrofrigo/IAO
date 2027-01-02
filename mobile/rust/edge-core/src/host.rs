@@ -1262,7 +1262,6 @@ fn build_swarm(
     Ok(swarm)
 }
 
-
 fn append_signed_connection_evidence(
     identity_seed: &[u8],
     evidence: &Arc<Mutex<Vec<String>>>,
@@ -1303,7 +1302,11 @@ fn append_signed_connection_evidence(
     let signature = signing_key.sign(&message);
     let mut record = body;
     record["signature"] = serde_json::Value::String(
-        signature.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
+        signature
+            .to_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
     );
     if let Ok(serialized) = serde_json::to_string(&record) {
         if let Ok(mut records) = evidence.lock() {
@@ -1500,8 +1503,7 @@ async fn run_swarm(
     // Start several independent Nostr relay subscriptions as replaceable
     // bootstrap transports. Only signed, fresh, public addresses are forwarded
     // to the existing libp2p bootstrap path; relays never authenticate peers.
-    let (published_address_tx, published_address_rx) =
-        tokio::sync::watch::channel(None::<String>);
+    let (published_address_tx, published_address_rx) = tokio::sync::watch::channel(None::<String>);
     if let Ok(network_id) =
         crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
     {
