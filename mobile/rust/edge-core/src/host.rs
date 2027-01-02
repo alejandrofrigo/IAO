@@ -1353,7 +1353,7 @@ fn append_signed_connection_evidence(
         "public_key": public_key.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
     });
     let canonical = serde_json::to_vec(&body).ok()?;
-    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\\0".to_vec();
+    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\0".to_vec();
     message.extend_from_slice(&canonical);
     let signature = signing_key.sign(&message);
     let mut record = body;
@@ -1393,12 +1393,14 @@ fn verify_signed_connection_evidence(
     }
     let record: serde_json::Value = serde_json::from_str(serialized).ok()?;
     let object = record.as_object()?;
+    let sender_peer_id = sender_peer.to_string();
+    let receiver_peer_id = receiver_peer.to_string();
     if object.len() != 13
         || record.get("schema").and_then(|value| value.as_str())
             != Some("IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1")
         || record.get("local_attestation_only").and_then(|value| value.as_bool()) != Some(true)
-        || record.get("local_peer_id").and_then(|value| value.as_str()) != Some(sender_peer.to_string().as_str())
-        || record.get("remote_peer_id").and_then(|value| value.as_str()) != Some(receiver_peer.to_string().as_str())
+        || record.get("local_peer_id").and_then(|value| value.as_str()) != Some(sender_peer_id.as_str())
+        || record.get("remote_peer_id").and_then(|value| value.as_str()) != Some(receiver_peer_id.as_str())
     {
         return None;
     }
@@ -1445,7 +1447,7 @@ fn verify_signed_connection_evidence(
     let mut unsigned = record.clone();
     unsigned.as_object_mut()?.remove("signature")?;
     let canonical = serde_json::to_vec(&unsigned).ok()?;
-    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\\0".to_vec();
+    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\0".to_vec();
     message.extend_from_slice(&canonical);
     verifying_key.verify(&message, &signature).ok()?;
     Some(format!("{:x}", Sha256::digest(&canonical)))
@@ -2340,6 +2342,67 @@ mod tests {
         node_a.stop_node().unwrap();
         node_b.stop_node().unwrap();
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn signed_connection_evidence_is_bound_to_both_authenticated_peers() {
+        let sender_seed = [41u8; 32];
+        let receiver_seed = [42u8; 32];
+        let mut sender_libp2p_seed = sender_seed;
+        let mut receiver_libp2p_seed = receiver_seed;
+        let sender_peer = identity::Keypair::ed25519_from_bytes(&mut sender_libp2p_seed)
+            .unwrap().public().to_peer_id();
+        let receiver_peer = identity::Keypair::ed25519_from_bytes(&mut receiver_libp2p_seed)
+            .unwrap().public().to_peer_id();
+        let network_id =
+            crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
+                .unwrap();
+        let nonce = "d".repeat(64);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let local_descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
+            sender_seed.to_vec(), network_id.clone(), "1.0".to_owned(),
+            now, now + 300, nonce.clone(), true, false, 0,
+        ).unwrap();
+        let remote_descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
+            receiver_seed.to_vec(), network_id.clone(), "1.0".to_owned(),
+            now, now + 300, nonce.clone(), true, false, 0,
+        ).unwrap();
+        let signing_key = SigningKey::from_bytes(&sender_seed);
+        let public_key = signing_key.verifying_key().to_bytes()
+            .iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let body = serde_json::json!({
+            "schema":"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1",
+            "event":"noise_identity_authenticated",
+            "local_peer_id":sender_peer.to_string(),
+            "remote_peer_id":receiver_peer.to_string(),
+            "network_id":network_id,
+            "challenge_nonce":nonce,
+            "transport":"tcp",
+            "local_signed_descriptor":local_descriptor,
+            "remote_signed_descriptor":remote_descriptor,
+            "local_attestation_only":true,
+            "issued_at":now,
+            "public_key":public_key
+        });
+        let canonical = serde_json::to_vec(&body).unwrap();
+        let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\\0".to_vec();
+        message.extend_from_slice(&canonical);
+        let signature = signing_key.sign(&message);
+        let mut record = body;
+        record["signature"] = serde_json::Value::String(
+            signature.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
+        );
+        let serialized = serde_json::to_string(&record).unwrap();
+        assert!(verify_signed_connection_evidence(
+            &serialized, &sender_peer, &receiver_peer
+        ).is_some());
+
+        let mut tampered = record;
+        tampered["transport"] = serde_json::Value::String("quic".to_owned());
+        assert!(verify_signed_connection_evidence(
+            &serde_json::to_string(&tampered).unwrap(), &sender_peer, &receiver_peer
+        ).is_none());
     }
 
     #[test]
