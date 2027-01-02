@@ -146,7 +146,10 @@ fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
         tag.as_array().is_some_and(|values| {
             values.len() >= 2
                 && values[0].as_str() == Some("d")
-                && matches!(values[1].as_str(), Some(DISCOVERY_D_TAG | ONION_DISCOVERY_D_TAG))
+                && matches!(
+                    values[1].as_str(),
+                    Some(DISCOVERY_D_TAG | ONION_DISCOVERY_D_TAG)
+                )
         })
     });
     if !has_topic || !has_replaceable_identifier {
