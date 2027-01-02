@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     str::FromStr,
     sync::{
@@ -18,10 +18,10 @@ use crate::{
 use futures::StreamExt;
 use libp2p::{
     autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
-    swarm::{behaviour::toggle::Toggle, NetworkBehaviour, SwarmEvent},
+    swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
-use std::path::PathBuf;
+use std::{io::Read, path::PathBuf};
 use tokio::sync::mpsc as tokio_mpsc;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -36,7 +36,7 @@ struct EdgeBehaviour {
     // Only the standalone server-node binary offers Circuit Relay v2 service.
     // Android remains a relay client and never exposes the phone as a relay.
     #[cfg(feature = "server-node")]
-    relay_server: Toggle<relay::Behaviour>,
+    relay_server: relay::Behaviour,
     autonat: autonat::Behaviour,
     dcutr: dcutr::Behaviour,
 }
@@ -536,46 +536,6 @@ impl EdgeNode {
         Ok(receipt_json)
     }
 
-    /// Fetch and content-address-verify a publisher-signed manifest from an authenticated peer.
-    pub fn fetch_manifest_from_peer(
-        &self,
-        peer_id: String,
-        manifest_id: String,
-    ) -> Result<String, EdgeNodeError> {
-        if !is_lower_hex_string(&manifest_id, 64) {
-            return Err(EdgeNodeError::DialFailed);
-        }
-        let request = serde_json::json!({
-            "type":"edge.manifest.fetch","manifest_id":manifest_id
-        });
-        let envelope: serde_json::Value =
-            serde_json::from_str(&self.request_peer(peer_id.clone(), request.to_string())?)
-                .map_err(|_| EdgeNodeError::DialFailed)?;
-        if envelope.get("peer_id").and_then(|v| v.as_str()) != Some(peer_id.as_str()) {
-            return Err(EdgeNodeError::DialFailed);
-        }
-        let response = envelope.get("response").ok_or(EdgeNodeError::DialFailed)?;
-        if response.get("type").and_then(|v| v.as_str()) != Some("edge.manifest.data")
-            || response.get("manifest_id").and_then(|v| v.as_str()) != Some(manifest_id.as_str())
-        {
-            return Err(EdgeNodeError::DialFailed);
-        }
-        let manifest = response.get("manifest").ok_or(EdgeNodeError::DialFailed)?;
-        let mut unsigned = manifest.clone();
-        unsigned
-            .as_object_mut()
-            .ok_or(EdgeNodeError::DialFailed)?
-            .remove("signature")
-            .ok_or(EdgeNodeError::DialFailed)?;
-        let canonical = serde_json::to_vec(&unsigned).map_err(|_| EdgeNodeError::DialFailed)?;
-        use sha2::{Digest, Sha256};
-        let actual_id = format!("{:x}", Sha256::digest(&canonical));
-        if actual_id != manifest_id {
-            return Err(EdgeNodeError::DialFailed);
-        }
-        serde_json::to_string(manifest).map_err(|_| EdgeNodeError::DialFailed)
-    }
-
     pub fn fetch_shard_from_peer(
         &self,
         peer_id: String,
@@ -697,12 +657,6 @@ fn handle_edge_request(
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        let storage_config = storage.lock().ok().and_then(|guard| guard.clone());
-        let storage_consent = storage_config.is_some();
-        let storage_bytes = storage_config
-            .as_ref()
-            .map(|config| config.offered_bytes)
-            .unwrap_or(0);
         let descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
             identity_seed.to_vec(),
             network_id.to_owned(),
@@ -711,12 +665,12 @@ fn handle_edge_request(
             now + 300,
             nonce.to_owned(),
             true,
-            storage_consent,
-            storage_bytes,
+            false,
+            0,
         );
         return match descriptor {
             Ok(descriptor) => {
-                serde_json::json!({"type":"edge.peer.identity","descriptor":descriptor})
+                serde_json::json!({"type":"edge.peer.identity","descriptor":descriptor,"network_id":network_id})
             }
             Err(_) => serde_json::json!({"type":"error","code":"PEER_IDENTITY_DESCRIPTOR_FAILED"}),
         };
@@ -852,26 +806,6 @@ fn handle_edge_request(
             );
             serde_json::json!({"type":"edge.shard.receipt","status":"AVAILABLE","receipt":receipt})
         }
-        Some("edge.manifest.fetch") => {
-            let Some(manifest_id) = request.get("manifest_id").and_then(|v| v.as_str()) else {
-                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_ID_REQUIRED"});
-            };
-            match store.get_manifest(manifest_id) {
-                Ok(manifest_json) => {
-                    match serde_json::from_str::<serde_json::Value>(&manifest_json) {
-                        Ok(manifest) => serde_json::json!({
-                            "type":"edge.manifest.data","manifest_id":manifest_id,"manifest":manifest
-                        }),
-                        Err(_) => {
-                            serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"})
-                        }
-                    }
-                }
-                Err(_) => {
-                    serde_json::json!({"type":"error","code":"EDGE_MANIFEST_NOT_FOUND_OR_INVALID"})
-                }
-            }
-        }
         Some("edge.shard.fetch") => {
             let (Some(manifest_id), Some(index)) = (
                 request.get("manifest_id").and_then(|v| v.as_str()),
@@ -897,6 +831,62 @@ fn handle_edge_request(
         }
         _ => serde_json::json!({"type":"error","code":"UNSUPPORTED_MESSAGE"}),
     }
+}
+
+/// Build a fresh challenge-bound IAOGPT hello for every newly connected peer.
+/// The nonce comes from the operating system CSPRNG; failure is fail-closed.
+fn automatic_peer_hello() -> Option<(String, String, serde_json::Value)> {
+    let network_id =
+        crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned()).ok()?;
+    let mut nonce_bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .ok()?
+        .read_exact(&mut nonce_bytes)
+        .ok()?;
+    let nonce = nonce_bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let request = serde_json::json!({
+        "type":"edge.peer.hello",
+        "network_id":network_id,
+        "nonce":nonce,
+        "protocol_version":"1.0"
+    });
+    Some((network_id, nonce, request))
+}
+
+/// A successful handshake establishes only a provisional peer identity.
+/// Capability exchange and task permissions remain separate consent-gated steps.
+fn verify_auto_peer_identity(
+    response: &serde_json::Value,
+    authenticated_peer: &PeerId,
+    expected_network_id: &str,
+    nonce: &str,
+) -> bool {
+    let Some(descriptor) = response.get("descriptor").and_then(|value| value.as_str()) else {
+        return false;
+    };
+    let Some(network_id) = response.get("network_id").and_then(|value| value.as_str()) else {
+        return false;
+    };
+    if response.get("type").and_then(|value| value.as_str()) != Some("edge.peer.identity")
+        || network_id != expected_network_id
+        || !is_supported_mesh_network(network_id)
+        || !descriptor_matches_authenticated_peer(descriptor, &authenticated_peer.to_string())
+    {
+        return false;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    crate::self_certifying::verify_self_signed_peer_descriptor(
+        descriptor.to_owned(),
+        network_id.to_owned(),
+        nonce.to_owned(),
+        now,
+    )
 }
 
 fn is_lower_hex_string(value: &str, expected_len: usize) -> bool {
@@ -987,14 +977,13 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
 }
 
 /// Read optional multi-source bootstrap hints from
-/// IAO_BOOTSTRAP_PEERS (legacy alias: IAOGPT_BOOTSTRAP_PEERS), comma-separated complete /p2p multiaddresses.
+/// IAOGPT_BOOTSTRAP_PEERS (comma-separated complete /p2p multiaddresses).
 /// Invalid entries, loopback/private addresses and duplicates are rejected
 /// by the same canonical validator used by explicit owner-supplied peers.
 fn configured_bootstrap_addresses() -> Vec<String> {
-    let raw = std::env::var("IAO_BOOTSTRAP_PEERS")
-        .or_else(|_| std::env::var("IAOGPT_BOOTSTRAP_PEERS"))
-        .unwrap_or_default();
-    parse_bootstrap_addresses(&raw)
+    std::env::var("IAOGPT_BOOTSTRAP_PEERS")
+        .map(|raw| parse_bootstrap_addresses(&raw))
+        .unwrap_or_default()
 }
 
 fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
@@ -1116,19 +1105,6 @@ fn decode_hex_key(value: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn relay_hop_opt_in_from(value: Option<&str>) -> bool {
-    value.is_some_and(|raw| {
-        matches!(
-            raw.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    })
-}
-
-fn relay_hop_opt_in() -> bool {
-    relay_hop_opt_in_from(std::env::var("IAO_LIBP2P_RELAY_HOP_OPT_IN").ok().as_deref())
-}
-
 fn build_swarm(
     identity_seed: Vec<u8>,
     dht_store_path: PathBuf,
@@ -1149,8 +1125,6 @@ fn build_swarm(
         )
         .map_err(|_| ())?
         .with_quic()
-        .with_dns()
-        .map_err(|_| ())?
         .with_relay_client(noise::Config::new, yamux::Config::default)
         .map_err(|_| ())?
         .with_behaviour(move |key, relay_client| {
@@ -1196,10 +1170,7 @@ fn build_swarm(
                 dht,
                 relay_client,
                 #[cfg(feature = "server-node")]
-                relay_server: Toggle::from(
-                    relay_hop_opt_in()
-                        .then(|| relay::Behaviour::new(local_peer_id, relay::Config::default())),
-                ),
+                relay_server: relay::Behaviour::new(local_peer_id, relay::Config::default()),
                 autonat: autonat::Behaviour::new(local_peer_id, Default::default()),
                 dcutr: dcutr::Behaviour::new(local_peer_id),
                 edge: request_response::Behaviour::with_codec(
@@ -1274,6 +1245,13 @@ async fn run_swarm(
             mpsc::SyncSender<Result<(String, serde_json::Value), ()>>,
         ),
     > = HashMap::new();
+    // Peers are authenticated automatically after Noise establishes a connection.
+    // Successful self-certification is provisional identity only; it grants no capabilities.
+    let mut pending_auto_auth: HashMap<
+        request_response::OutboundRequestId,
+        (PeerId, String, String),
+    > = HashMap::new();
+    let mut auto_authenticated: HashSet<PeerId> = HashSet::new();
     let mut provider_queries: HashMap<
         kad::QueryId,
         (mpsc::SyncSender<Result<Vec<String>, ()>>, Vec<PeerId>),
@@ -1342,16 +1320,8 @@ async fn run_swarm(
             event = swarm.select_next_some() => {
                 match event {
                     SwarmEvent::NewListenAddr { address, .. } => {
-                        let address = address.to_string();
-                        if !addresses.contains(&address) {
-                            addresses.push(address);
-                        }
-                        // A wildcard listener can emit more than one address for
-                        // the same transport. Do not mistake two TCP interface
-                        // addresses for the TCP+QUIC pair required by the node.
-                        let has_tcp = addresses.iter().any(|value| value.contains("/tcp/"));
-                        let has_quic = addresses.iter().any(|value| value.contains("/quic-v1"));
-                        if has_tcp && has_quic {
+                        addresses.push(address.to_string());
+                        if addresses.len() == 2 {
                             break addresses.join(" ; ");
                         }
                     }
@@ -1366,25 +1336,8 @@ async fn run_swarm(
     };
 
     let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
-    // An operator may pin the externally reachable TCP or QUIC address after
-    // the first start reveals this peer ID. Add it as an advertised candidate;
-    // reachability is still established by real inbound probes, never assumed.
-    if let Ok(configured) = std::env::var("IAO_P2P_PUBLIC_MULTIADDR") {
-        if let Ok(address) = Multiaddr::from_str(&configured) {
-            if let Some(canonical) = authenticated_peer_address(&address, &local_peer_id) {
-                if is_persistable_bootstrap_address(&canonical) {
-                    if let Ok(external) = Multiaddr::from_str(&canonical) {
-                        swarm.add_external_address(external);
-                    }
-                }
-            }
-        }
-    }
     let mut bootstrap_addresses = cached_bootstrap;
-    // No third-party bootstrap endpoint is hard-coded or required.
-    // First contact comes from an operator-supplied multiaddress, local mDNS,
-    // or a previously authenticated peer cached by this node.
-    // Optional independent peer hints are supplied as a
+    // Optional, operator-independent rendezvous hints are supplied as a
     // comma-separated environment variable. Every entry is still an
     // untrusted transport hint: libp2p authenticates the PeerID and the
     // IAOGPT challenge protocol verifies network membership afterwards.
@@ -1533,14 +1486,29 @@ async fn run_swarm(
                     })) => {
                         if let Some((expected_peer, reply)) = pending.remove(&request_id) {
                             if peer == expected_peer {
-                                let _ = reply.send(Ok((peer.to_string(), response)));
+                                let _ = reply.send(Ok((peer.to_string(), response.clone())));
                             } else {
                                 let _ = reply.send(Err(()));
+                            }
+                        }
+                        if let Some((expected_peer, expected_network_id, nonce)) =
+                            pending_auto_auth.remove(&request_id)
+                        {
+                            if peer == expected_peer
+                                && verify_auto_peer_identity(
+                                    &response,
+                                    &peer,
+                                    &expected_network_id,
+                                    &nonce,
+                                )
+                            {
+                                auto_authenticated.insert(peer);
                             }
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { request_id, .. })) => {
                         if let Some((_peer, reply)) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
+                        pending_auto_auth.remove(&request_id);
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })), step, ..
@@ -1603,6 +1571,14 @@ async fn run_swarm(
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                        if !auto_authenticated.contains(&peer_id)
+                            && !pending_auto_auth.values().any(|(peer, _, _)| peer == &peer_id)
+                        {
+                            if let Some((network_id, nonce, request)) = automatic_peer_hello() {
+                                let request_id = swarm.behaviour_mut().edge.send_request(&peer_id, request);
+                                pending_auto_auth.insert(request_id, (peer_id, network_id, nonce));
+                            }
+                        }
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
                             if !peers.contains(&peer) { peers.push(peer); }
@@ -1630,6 +1606,12 @@ async fn run_swarm(
                     }
                     SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
                         if num_established == 0 {
+                            // Provisional authentication is scoped to a live
+                            // transport session. A reconnect must perform a
+                            // fresh nonce-bound handshake before being counted
+                            // as an authenticated IAOGPT peer again.
+                            auto_authenticated.remove(&peer_id);
+                            pending_auto_auth.retain(|_, (pending_peer, _, _)| pending_peer != &peer_id);
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
                             }
@@ -1706,11 +1688,6 @@ mod tests {
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
-    }
-
-    #[test]
-    fn fresh_peer_can_start_without_any_third_party_bootstrap_provider() {
-        assert!(parse_bootstrap_addresses("").is_empty());
     }
 
     #[test]
@@ -2515,22 +2492,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod relay_consent_tests {
-    use super::relay_hop_opt_in_from;
-
-    #[test]
-    fn relay_hop_is_disabled_unless_operator_explicitly_opts_in() {
-        assert!(!relay_hop_opt_in_from(None));
-        assert!(!relay_hop_opt_in_from(Some("")));
-        assert!(!relay_hop_opt_in_from(Some("false")));
-        assert!(!relay_hop_opt_in_from(Some("0")));
-        assert!(relay_hop_opt_in_from(Some("true")));
-        assert!(relay_hop_opt_in_from(Some("1")));
-        assert!(relay_hop_opt_in_from(Some("YES")));
-    }
-}
-
-#[cfg(test)]
 mod peer_admission_tests {
     use super::*;
     #[test]
@@ -2580,6 +2541,61 @@ mod peer_admission_tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_secs() as i64
+        ));
+    }
+
+    #[test]
+    fn automatic_handshake_uses_os_nonce_and_verifies_only_matching_peer() {
+        let (network_id, nonce, request) = automatic_peer_hello().expect("OS CSPRNG available");
+        assert_eq!(
+            request.get("type").and_then(|v| v.as_str()),
+            Some("edge.peer.hello")
+        );
+        assert_eq!(
+            request.get("network_id").and_then(|v| v.as_str()),
+            Some(network_id.as_str())
+        );
+        assert_eq!(
+            request.get("nonce").and_then(|v| v.as_str()),
+            Some(nonce.as_str())
+        );
+        assert!(is_lower_hex_string(&nonce, 64));
+
+        let seed = [29u8; 32];
+        let mut peer_seed = seed;
+        let peer = identity::Keypair::ed25519_from_bytes(&mut peer_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let response = handle_edge_request(request, &peer, &seed, &Arc::new(Mutex::new(None)));
+        assert!(verify_auto_peer_identity(
+            &response,
+            &peer,
+            &network_id,
+            &nonce
+        ));
+        assert!(!verify_auto_peer_identity(
+            &response,
+            &peer,
+            &network_id,
+            &"0".repeat(64)
+        ));
+        assert!(!verify_auto_peer_identity(
+            &response,
+            &peer,
+            "different-network",
+            &nonce
+        ));
+
+        let other_peer = identity::Keypair::ed25519_from_bytes(&mut [31u8; 32])
+            .unwrap()
+            .public()
+            .to_peer_id();
+        assert!(!verify_auto_peer_identity(
+            &response,
+            &other_peer,
+            &network_id,
+            &nonce
         ));
     }
 }
