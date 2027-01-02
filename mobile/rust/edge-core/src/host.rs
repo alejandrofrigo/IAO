@@ -1817,7 +1817,11 @@ async fn run_swarm(
                 for cached in &bootstrap_addresses {
                     if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
                 }
-                for address in onion_dial_routes.values() { let _ = swarm.dial(address.clone()); }
+                for (peer, address) in &onion_dial_routes {
+                    if !swarm.is_connected(peer) {
+                        let _ = swarm.dial(address.clone());
+                    }
+                }
                 let _ = swarm.behaviour_mut().dht.bootstrap();
             }
             _ = reannounce_tick.tick() => {
@@ -1843,6 +1847,9 @@ async fn run_swarm(
                         if let Some((hostname, onion_port, peer_id)) =
                             parse_onion_bootstrap_address(&address)
                         {
+                            if peer_id == *swarm.local_peer_id() {
+                                continue;
+                            }
                             if !onion_dial_routes.contains_key(&peer_id)
                                 && onion_dial_routes.len() < MAX_CACHED_BOOTSTRAP_PEERS
                             {
@@ -1858,13 +1865,17 @@ async fn run_swarm(
                                         swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
                                         onion_dial_routes.insert(peer_id, dial_addr.clone());
                                         onion_bridge_tasks.push(task);
-                                        let _ = swarm.dial(dial_addr);
+                                        if !swarm.is_connected(&peer_id) {
+                                            let _ = swarm.dial(dial_addr);
+                                        }
                                     } else {
                                         task.abort();
                                     }
                                 }
                             } else if let Some(route) = onion_dial_routes.get(&peer_id) {
-                                let _ = swarm.dial(route.clone());
+                                if !swarm.is_connected(&peer_id) {
+                                    let _ = swarm.dial(route.clone());
+                                }
                             }
                             continue;
                         }
@@ -2187,7 +2198,13 @@ async fn run_swarm(
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                         let remote_address = endpoint.get_remote_address().to_string();
-                        let path = if remote_address.contains("/p2p-circuit") { "relay" } else { "direct_or_lan" };
+                        let path = if remote_address.contains("/p2p-circuit") {
+                            "relay"
+                        } else if onion_dial_routes.contains_key(&peer_id) {
+                            "tor_socks5"
+                        } else {
+                            "direct_or_lan"
+                        };
                         transport_paths.insert(peer_id, path.to_owned());
                         if !auto_authenticated.contains(&peer_id)
                             && !pending_auto_auth.values().any(|(peer, _, _)| peer == &peer_id)
