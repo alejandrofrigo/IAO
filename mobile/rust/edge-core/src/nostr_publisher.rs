@@ -51,7 +51,9 @@ fn derive_nostr_key(seed: &[u8]) -> Option<SecretKey> {
 fn signed_event(identity_seed: &[u8], network_id: &str, multiaddr: &str) -> Option<Value> {
     if identity_seed.len() != 32
         || network_id.len() != 64
-        || !network_id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || !network_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         || multiaddr.len() > 2048
     {
         return None;
@@ -97,15 +99,8 @@ fn signed_event(identity_seed: &[u8], network_id: &str, multiaddr: &str) -> Opti
     let (xonly, _) = XOnlyPublicKey::from_keypair(&keypair);
     let pubkey = hex(&xonly.serialize());
     let tags = json!([["d", IDENTIFIER_TAG], ["t", TOPIC_TAG]]);
-    let canonical_event = serde_json::to_vec(&json!([
-        0,
-        pubkey,
-        now,
-        EVENT_KIND,
-        tags,
-        content
-    ]))
-    .ok()?;
+    let canonical_event =
+        serde_json::to_vec(&json!([0, pubkey, now, EVENT_KIND, tags, content])).ok()?;
     let event_id: [u8; 32] = Sha256::digest(canonical_event).into();
     let message = Message::from_digest(event_id);
     let signature = secp.sign_schnorr_no_aux_rand(&message, &keypair);
