@@ -1,7 +1,6 @@
 package org.iaogpt.edge
 
 import uniffi.iaogpt_mobile_edge_core.EdgeNode
-import android.util.Base64
 
 class RustEdgeP2PTransport(identity: EdgeIdentityStore) {
     private val seed = identity.loadOrCreateSeed()
@@ -12,6 +11,8 @@ class RustEdgeP2PTransport(identity: EdgeIdentityStore) {
         val status = node.startNode()
         return status.peerId
     }
+    /** Persist a public bootstrap hint and join the peer's Kademlia routing mesh. */
+    fun bootstrapPeer(address: String) { node.bootstrapPeer(address) }
     fun dial(address: String) { node.dial(address) }
     fun status(): uniffi.iaogpt_mobile_edge_core.EdgeNodeStatus = node.status()
     fun stop() { try { node.stopNode() } catch (_: Exception) {} }
