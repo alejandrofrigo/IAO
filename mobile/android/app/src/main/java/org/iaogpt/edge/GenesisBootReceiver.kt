@@ -19,7 +19,8 @@ class GenesisBootReceiver : BroadcastReceiver() {
             action != Intent.ACTION_MY_PACKAGE_REPLACED) return
 
         val identity = EdgeIdentityStore(context.applicationContext)
-        EdgeParticipationController.enableAutoRenewForExistingConsent(context.applicationContext, identity)
+        // Boot may continue only an auto-renewal choice already persisted by the owner.
+        // Legacy consent is upgraded only during an owner-visible app launch, never here.
         EdgeParticipationController.renewNetworkConsentIfNeeded(context.applicationContext, identity)
 
         val consent = context.getSharedPreferences(
