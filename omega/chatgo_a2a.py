@@ -157,7 +157,7 @@ def _local_chatgo_credentials() -> tuple[str, str] | None:
     """
     path = Path.home() / ".chatgo" / "config.yaml"
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 262_144:
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 262_144:
             return None
         raw = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
