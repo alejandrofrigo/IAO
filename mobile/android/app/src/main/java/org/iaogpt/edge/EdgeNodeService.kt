@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -16,19 +17,23 @@ class EdgeNodeService : Service() {
         super.onCreate()
         val channel = "iaogpt-genesis-node"
         if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, "IAOGPT Genesis Mesh", NotificationManager.IMPORTANCE_LOW))
-        startForeground(8701, NotificationCompat.Builder(this, channel).setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("IAOGPT Genesis Mesh").setContentText("Nodo P2P activo; solo identidad y red").setOngoing(true).build())
+        val notification = NotificationCompat.Builder(this, channel).setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("IAOGPT Genesis Mesh").setContentText("Genesis Solo: descubrimiento y conexión P2P automáticos").setOngoing(true).build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(8701, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } else {
+            startForeground(8701, notification)
+        }
         transport = RustEdgeP2PTransport(EdgeIdentityStore(this))
-        transport.configurePeerCache(filesDir.resolve("iaogpt-peer-cache.json").absolutePath)
         val peerId = transport.start()
         publish(this, EdgeNodeService.EXTRA_PEER_ID, peerId)
-        publish(this, EdgeNodeService.EXTRA_MESSAGE, "Swarm libp2p iniciado; esperando conexión autenticada.")
+        publish(this, EdgeNodeService.EXTRA_MESSAGE, "Swarm libp2p iniciado; descubrimiento automático por relays reemplazables, mDNS y DHT.")
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (::transport.isInitialized && intent?.action == EdgeNodeService.ACTION_BOOTSTRAP) {
             try {
                 val address = intent.getStringExtra(EdgeNodeService.EXTRA_ADDRESS) ?: error("P2P_BOOTSTRAP_ADDRESS_REQUIRED")
                 transport.bootstrapPeer(address)
-                publish(this, EdgeNodeService.EXTRA_MESSAGE, "Bootstrap DHT iniciado; dirección pública guardada localmente y se intentará unir la tabla Kademlia.")
+                publish(this, EdgeNodeService.EXTRA_MESSAGE, "Bootstrap DHT solicitado; se intentará autenticar el peer y descubrir más nodos.")
             } catch (e: Exception) {
                 publish(this, EdgeNodeService.EXTRA_ERROR, e.message ?: "P2P_BOOTSTRAP_FAILED")
             }
