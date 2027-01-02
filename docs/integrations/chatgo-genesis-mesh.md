@@ -51,8 +51,11 @@ claim that a live ChatGo instance has joined the federation.
 ## Device autonomy and permission boundary
 
 Genesis Solo starts its P2P service after the owner's initial signed
-network-only consent and may resume after reboot while that consent remains
-valid. Android policy can still stop or defer background execution, and the
-owner can revoke consent. The mobile DHT is memory-only; no peer-address cache,
+network-only consent and resumes after reboot or package replacement while
+that consent remains valid. The owner-authorized network-only lease is renewed
+locally using the same device key, on a bounded seven-day cycle; renewal adds no
+new permission and stops when the owner revokes participation or the signed
+lease can no longer be validated. Android policy can still stop or defer
+background execution. The mobile DHT is memory-only; no peer-address cache,
 storage offer, compute or inference is enabled by this path. Nostr relays are
 replaceable discovery transports, not trusted membership authorities.
