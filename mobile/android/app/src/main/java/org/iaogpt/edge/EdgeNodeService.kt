@@ -8,11 +8,29 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 
 class EdgeNodeService : Service() {
     private lateinit var transport: RustEdgeP2PTransport
+    private val renewalHandler = Handler(Looper.getMainLooper())
+    private val renewalTask = object : Runnable {
+        override fun run() {
+            runCatching {
+                EdgeParticipationController.renewNetworkConsentIfNeeded(
+                    this@EdgeNodeService,
+                    EdgeIdentityStore(this@EdgeNodeService)
+                )
+            }
+            if (!EdgeParticipationController.isNetworkConsentActive(this@EdgeNodeService)) {
+                stopSelf()
+                return
+            }
+            renewalHandler.postDelayed(this, 6L * 60L * 60L * 1000L)
+        }
+    }
     override fun onCreate() {
         super.onCreate()
         val channel = "iaogpt-genesis-node"
@@ -23,10 +41,17 @@ class EdgeNodeService : Service() {
         } else {
             startForeground(8701, notification)
         }
-        transport = RustEdgeP2PTransport(EdgeIdentityStore(this))
+        val identity = EdgeIdentityStore(this)
+        EdgeParticipationController.renewNetworkConsentIfNeeded(this, identity)
+        if (!EdgeParticipationController.isNetworkConsentActive(this)) {
+            stopSelf()
+            return
+        }
+        transport = RustEdgeP2PTransport(identity)
         val peerId = transport.start()
         publish(this, EdgeNodeService.EXTRA_PEER_ID, peerId)
         publish(this, EdgeNodeService.EXTRA_MESSAGE, "Swarm libp2p iniciado; descubrimiento automático por relays reemplazables, mDNS y DHT.")
+        renewalHandler.postDelayed(renewalTask, 6L * 60L * 60L * 1000L)
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (::transport.isInitialized && intent?.action == EdgeNodeService.ACTION_BOOTSTRAP) {
@@ -53,7 +78,11 @@ class EdgeNodeService : Service() {
         return START_STICKY
     }
     override fun onBind(intent: Intent?): IBinder? = null
-    override fun onDestroy() { if (::transport.isInitialized) transport.stop(); super.onDestroy() }
+    override fun onDestroy() {
+        renewalHandler.removeCallbacks(renewalTask)
+        if (::transport.isInitialized) transport.stop()
+        super.onDestroy()
+    }
     companion object {
         const val ACTION_STATUS = "org.iaogpt.edge.STATUS"
         const val ACTION_EXPORT_EVIDENCE = "org.iaogpt.edge.EXPORT_EVIDENCE"
