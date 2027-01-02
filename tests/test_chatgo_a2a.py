@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from omega.chatgo_a2a import ChatGoA2AClient
+from omega import llm_router
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -78,6 +81,24 @@ class ChatGoA2ATests(unittest.TestCase):
         result = asyncio.run(self.client.reasoning_handler({"prompt": "hello"}))
         self.assertEqual(result["content"], "reply: hello")
         self.assertEqual(result["model"], "ChatGo A2A")
+
+    def test_router_auto_registers_configured_chatgo_agent(self) -> None:
+        with patch.dict(os.environ, {
+            "IAOGPT_CHATGO_A2A_URL": self.base_url,
+            "IAOGPT_CHATGO_A2A_TOKEN": "test-secret",
+        }):
+            configured = [
+                item for item in llm_router.providers()
+                if item.get("transport") == "chatgo-a2a"
+            ]
+            self.assertEqual(len(configured), 1)
+            answer, model = llm_router._request(
+                configured[0],
+                [{"role": "user", "content": "ping"}],
+                timeout=3,
+            )
+            self.assertEqual(answer, "pong")
+            self.assertEqual(model, "ChatGo Test Agent")
 
     def test_rejects_remote_plain_http(self) -> None:
         with self.assertRaisesRegex(ValueError, "HTTPS"):
