@@ -24,6 +24,8 @@ use libp2p::{
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
 use std::path::PathBuf;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc as tokio_mpsc;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -1033,9 +1035,67 @@ fn descriptor_matches_authenticated_peer(
         == Some(authenticated_peer_id)
 }
 
+fn parse_onion_bootstrap_address(raw: &str) -> Option<(String, u16, PeerId)> {
+    let rest = raw.strip_prefix("/onion3/")?;
+    let (authority, peer_text) = rest.split_once("/p2p/")?;
+    if peer_text.contains('/') { return None; }
+    let (hostname, port_text) = authority.rsplit_once(':')?;
+    if hostname.len() != 56
+        || !hostname.bytes().all(|byte| byte.is_ascii_lowercase() || (b'2'..=b'7').contains(&byte))
+    { return None; }
+    let port = port_text.parse::<u16>().ok()?;
+    if port == 0 { return None; }
+    Some((hostname.to_owned(), port, PeerId::from_str(peer_text).ok()?))
+}
+
+async fn start_tor_onion_bridge(
+    onion_hostname: String, onion_port: u16,
+) -> Result<(u16, tokio::task::JoinHandle<()>), ()> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|_| ())?;
+    let local_port = listener.local_addr().map_err(|_| ())?.port();
+    let socks_port = std::env::var("IAO_TOR_SOCKS_PORT")
+        .ok().and_then(|value| value.parse::<u16>().ok())
+        .filter(|port| *port != 0).unwrap_or(9050);
+    let task = tokio::spawn(async move {
+        while let Ok((mut local, _)) = listener.accept().await {
+            let hostname = onion_hostname.clone();
+            tokio::spawn(async move {
+                let _ = async {
+                    let mut socks = TcpStream::connect(("127.0.0.1", socks_port)).await.map_err(|_| ())?;
+                    socks.write_all(&[5, 1, 0]).await.map_err(|_| ())?;
+                    let mut greeting = [0u8; 2];
+                    socks.read_exact(&mut greeting).await.map_err(|_| ())?;
+                    if greeting != [5, 0] { return Err(()); }
+                    let mut request = vec![5, 1, 0, 3, hostname.len() as u8];
+                    request.extend_from_slice(hostname.as_bytes());
+                    request.extend_from_slice(&onion_port.to_be_bytes());
+                    socks.write_all(&request).await.map_err(|_| ())?;
+                    let mut response = [0u8; 4];
+                    socks.read_exact(&mut response).await.map_err(|_| ())?;
+                    if response[0] != 5 || response[1] != 0 { return Err(()); }
+                    match response[3] {
+                        1 => { let mut bound = [0u8; 6]; socks.read_exact(&mut bound).await.map_err(|_| ())?; }
+                        3 => {
+                            let mut length = [0u8; 1]; socks.read_exact(&mut length).await.map_err(|_| ())?;
+                            let mut bound = vec![0u8; length[0] as usize + 2];
+                            socks.read_exact(&mut bound).await.map_err(|_| ())?;
+                        }
+                        4 => { let mut bound = [0u8; 18]; socks.read_exact(&mut bound).await.map_err(|_| ())?; }
+                        _ => return Err(()),
+                    }
+                    tokio::io::copy_bidirectional(&mut local, &mut socks).await.map_err(|_| ())?;
+                    Ok::<(), ()>(())
+                }.await;
+            });
+        }
+    });
+    Ok((local_port, task))
+}
+
 fn canonical_bootstrap_address(raw: &str) -> Option<String> {
-    if raw.len() > 512 || raw.trim() != raw {
-        return None;
+    if raw.len() > 512 || raw.trim() != raw { return None; }
+    if let Some((hostname, port, peer)) = parse_onion_bootstrap_address(raw) {
+        return Some(format!("/onion3/{hostname}:{port}/p2p/{peer}"));
     }
     let address = Multiaddr::from_str(raw).ok()?;
     let components = address.iter().collect::<Vec<_>>();
@@ -1662,6 +1722,8 @@ async fn run_swarm(
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
     let mut direct_public_address: Option<String> = None;
     let mut relay_public_address: Option<String> = None;
+    let mut onion_dial_routes: HashMap<PeerId, Multiaddr> = HashMap::new();
+    let mut onion_bridge_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
 
     loop {
         tokio::select! {
@@ -1669,6 +1731,7 @@ async fn run_swarm(
                 for cached in &bootstrap_addresses {
                     if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
                 }
+                for address in onion_dial_routes.values() { let _ = swarm.dial(address.clone()); }
                 let _ = swarm.behaviour_mut().dht.bootstrap();
             }
             _ = reannounce_tick.tick() => {
@@ -1691,6 +1754,22 @@ async fn run_swarm(
                         if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
+                        if let Some((hostname, onion_port, peer_id)) = parse_onion_bootstrap_address(&address) {
+                            if !onion_dial_routes.contains_key(&peer_id) {
+                                if let Ok((local_port, task)) = start_tor_onion_bridge(hostname, onion_port).await {
+                                    if let Ok(peer_addr) = Multiaddr::from_str(&format!("/ip4/127.0.0.1/tcp/{local_port}")) {
+                                        let dial_addr = peer_addr.clone().with(libp2p::multiaddr::Protocol::P2p(peer_id.clone()));
+                                        swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                        onion_dial_routes.insert(peer_id, dial_addr.clone());
+                                        onion_bridge_tasks.push(task);
+                                        let _ = swarm.dial(dial_addr);
+                                    } else { task.abort(); }
+                                }
+                            } else if let Some(route) = onion_dial_routes.get(&peer_id) {
+                                let _ = swarm.dial(route.clone());
+                            }
+                            continue;
+                        }
                         if let Ok(address) = Multiaddr::from_str(&address) {
                             let canonical = address.to_string();
                             if !bootstrap_addresses.contains(&canonical) && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS {
