@@ -2,12 +2,14 @@ uniffi::setup_scaffolding!();
 
 mod dht_record_store;
 mod host;
+mod nostr_bootstrap;
 mod protocol;
 mod recovery;
 mod self_certifying;
 mod shard_store;
 
 pub use host::{EdgeNode, EdgeNodeError, EdgeNodeStatus};
+pub use nostr_bootstrap::verify_bootstrap_event;
 pub use recovery::{
     recover_content_from_signed_manifest, unwrap_content_key, wrap_content_key, RecoveryEnvelope,
 };
