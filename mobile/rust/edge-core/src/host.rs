@@ -1272,6 +1272,7 @@ fn append_signed_connection_evidence(
     nonce: &str,
     transport: &str,
     event_type: &str,
+    remote_descriptor: Option<&str>,
 ) {
     let Ok(seed) = <[u8; 32]>::try_from(identity_seed) else {
         return;
@@ -1286,6 +1287,7 @@ fn append_signed_connection_evidence(
         "network_id": network_id,
         "challenge_nonce": nonce,
         "transport": transport,
+        "remote_signed_descriptor": remote_descriptor,
         "local_attestation_only": true,
         "issued_at": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1378,7 +1380,7 @@ async fn run_swarm(
         (PeerId, String, String),
     > = HashMap::new();
     let mut auto_authenticated: HashSet<PeerId> = HashSet::new();
-    let mut authenticated_sessions: HashMap<PeerId, (String, String)> = HashMap::new();
+    let mut authenticated_sessions: HashMap<PeerId, (String, String, String)> = HashMap::new();
     let mut transport_paths: HashMap<PeerId, String> = HashMap::new();
     let mut provider_queries: HashMap<
         kad::QueryId,
@@ -1655,7 +1657,7 @@ async fn run_swarm(
                         let _ = published_address_tx.send(direct_public_address.clone());
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dcutr(event)) => {
-                        if let Some((network_id, nonce)) = authenticated_sessions.get(&event.remote_peer_id) {
+                        if let Some((network_id, nonce, remote_descriptor)) = authenticated_sessions.get(&event.remote_peer_id) {
                             append_signed_connection_evidence(
                                 &identity_seed,
                                 &signed_connection_evidence,
@@ -1669,6 +1671,7 @@ async fn run_swarm(
                                 } else {
                                     "dcutr_direct_upgrade_failed"
                                 },
+                                Some(remote_descriptor),
                             );
                         }
                         if event.result.is_ok() {
@@ -1740,7 +1743,11 @@ async fn run_swarm(
                                 }
                                 authenticated_sessions.insert(
                                     peer,
-                                    (expected_network_id.clone(), nonce.clone()),
+                                    (
+                                        expected_network_id.clone(),
+                                        nonce.clone(),
+                                        response.get("descriptor").and_then(|value| value.as_str()).unwrap_or_default().to_owned(),
+                                    ),
                                 );
                                 let path = transport_paths
                                     .get(&peer)
@@ -1755,6 +1762,7 @@ async fn run_swarm(
                                     &nonce,
                                     &path,
                                     "noise_identity_authenticated",
+                                    response.get("descriptor").and_then(|value| value.as_str()),
                                 );
                             }
                         }
