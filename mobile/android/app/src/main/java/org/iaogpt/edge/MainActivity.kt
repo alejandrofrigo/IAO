@@ -75,7 +75,7 @@ class MainActivity : Activity() {
         }
         val details = TextView(this).apply {
             text = "IAOGPT solicita tu autorización para participar. Puedes empezar solo con identidad y conexiones P2P: " +
-                "no se almacena nada, no se ejecuta código y no se habilita cómputo. Si además aceptas almacenamiento, " +
+                "no se almacenan fragmentos ni datos de pares, no se ejecuta código y no se habilita cómputo. La identidad y el consentimiento firmados se conservan cifrados localmente. Si además aceptas almacenamiento, " +
                 "el teléfono conservará únicamente fragmentos cifrados opacos, hasta 500.000 bytes en total. " +
                 "No accedemos a archivos personales. La invitación de solo red no genera una recompensa. " +
                 "En esta versión todavía no se emiten créditos ni pagos: el sistema de recompensas está en una rama separada y no está integrado ni financiado en este cliente. " +
@@ -144,7 +144,7 @@ class MainActivity : Activity() {
                     val signedConsent = EdgeNetworkConsent.create(seed, bandwidthBps = 1_000_000L)
                     participation.enableNetworkOnlyByOwnerAction(signedConsent)
                     EdgeNodeService.startNetworkOnly(this@MainActivity)
-                    refresh("Aceptación explícita firmada y guardada. IAOGPT activa el nodo P2P en modo solo red; no se almacena nada y no se habilita CPU ni inferencia.")
+                    refresh("Aceptación explícita firmada y guardada. IAOGPT activa el nodo P2P en modo solo red; no se almacenan fragmentos ni datos de pares y no se habilita CPU ni inferencia.")
                     peerStatus.text = "Genesis Solo activo: buscando pares y conectando automáticamente. No se requiere introducir direcciones."
                 } catch (failure: Exception) {
                     refresh("No se pudo aceptar la invitación: ${failure.message ?: "error de consentimiento"}")
