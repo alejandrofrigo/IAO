@@ -24,9 +24,10 @@ use iroh_mainline_endpoint_discovery::{
     AddrIndex, Hash, Publisher, Resolver, infohash_from_blake3,
 };
 use n0_future::StreamExt;
-use n0_mainline::{Dht, Id, MutableItem, SigningKey};
+use n0_mainline::{Dht, Id, Mode, MutableItem, SigningKey};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use udp_addr_index::Server;
 use zeroize::Zeroize;
 
 const ALPN: &[u8] = b"iaogpt/federation/iroh-mainline/1";
@@ -42,6 +43,7 @@ const ADDRESS_RECORD_SCHEMA: &str = "iaogpt-iroh-endpoint-address-v1";
 const ADDRESS_RECORD_TTL_MS: u64 = 2 * 60 * 60 * 1000;
 const ADDRESS_RECORD_REFRESH_SECS: u64 = 30 * 60;
 const MAX_ADDRESS_RECORD_BYTES: usize = 900;
+const DEFAULT_MAINLINE_DHT_PORT: u16 = 60125;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +84,8 @@ struct Response {
     address_record_expires_at_unix_ms: Option<u64>,
     address_record_published: bool,
     address_record_verified: bool,
+    mainline_index_server: bool,
+    mainline_dht_port: Option<u16>,
     membership_granted: bool,
     capabilities_granted: Vec<String>,
 }
@@ -167,6 +171,8 @@ fn response(
         address_record_expires_at_unix_ms: None,
         address_record_published: false,
         address_record_verified: false,
+        mainline_index_server: false,
+        mainline_dht_port: None,
         membership_granted: false,
         capabilities_granted: Vec::new(),
     }
@@ -193,6 +199,17 @@ struct SignedEndpointAddressRecord {
     endpoint_addr: String,
     issued_at_unix_ms: u64,
     expires_at_unix_ms: u64,
+}
+
+fn configured_dht_port(value: Option<&str>) -> Result<u16, Box<dyn std::error::Error>> {
+    let port = match value {
+        Some(raw) => raw.parse::<u16>()?,
+        None => DEFAULT_MAINLINE_DHT_PORT,
+    };
+    if port == 0 {
+        return Err("IAO_IROH_MAINLINE_DHT_PORT_MUST_BE_NONZERO".into());
+    }
+    Ok(port)
 }
 
 fn unix_time_ms() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
@@ -501,7 +518,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .bind()
         .await?;
 
-    let dht = Dht::client()?;
+    // Every native peer can contribute an independently operated Mainline
+    // address-index service. The DHT rendezvous hash discovers all available
+    // index operators; none is an identity or membership authority.
+    let dht_port = configured_dht_port(env::var("IAO_IROH_MAINLINE_DHT_PORT").ok().as_deref())?;
+    let mut dht_builder = Dht::builder();
+    dht_builder.mode(Mode::Server).port(dht_port);
+    let dht = dht_builder.build()?;
+    let index_server = Server::default();
+    let _index_service = index_server
+        .attach_with_rendezvous(dht.clone(), Some(INDEX_RENDEZVOUS_HASH))
+        .await?;
     let index = AddrIndex::builder(dht.clone())
         .rendezvous_hash(INDEX_RENDEZVOUS_HASH)
         .build()
@@ -568,6 +595,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     startup.address_record_seq = Some(address_record_seq);
     startup.address_record_expires_at_unix_ms = Some(address_record_expires_at_unix_ms);
     startup.address_record_published = true;
+    startup.mainline_index_server = true;
+    startup.mainline_dht_port = Some(dht_port);
     output
         .write_all(serde_json::to_string(&startup)?.as_bytes())
         .await?;
@@ -767,6 +796,17 @@ mod tests {
         drop(source_endpoint);
         fs::remove_dir_all(&state_root)?;
         Ok(())
+    }
+
+    #[test]
+    fn mainline_index_port_defaults_and_rejects_zero() {
+        assert_eq!(
+            configured_dht_port(None).unwrap(),
+            DEFAULT_MAINLINE_DHT_PORT
+        );
+        assert_eq!(configured_dht_port(Some("60200")).unwrap(), 60200);
+        assert!(configured_dht_port(Some("0")).is_err());
+        assert!(configured_dht_port(Some("not-a-port")).is_err());
     }
 
     #[test]
