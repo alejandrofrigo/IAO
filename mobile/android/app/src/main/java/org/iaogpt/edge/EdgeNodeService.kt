@@ -40,12 +40,18 @@ class EdgeNodeService : Service() {
         if (::transport.isInitialized && intent?.action == EdgeNodeService.ACTION_STATUS) {
             val s = transport.status(); publish(this, EdgeNodeService.EXTRA_PEER_ID, s.peerId); publish(this, EdgeNodeService.EXTRA_LISTEN_ADDRESS, s.listenAddress); publish(this, EdgeNodeService.EXTRA_CONNECTIONS, s.activeConnections.toInt()); publishPeers(this, s.connectedPeerIds)
         }
+        if (::transport.isInitialized && intent?.action == EdgeNodeService.ACTION_EXPORT_EVIDENCE) {
+            val records = transport.takeSignedConnectionEvidence()
+            sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)
+                .putStringArrayListExtra(EXTRA_EVIDENCE, ArrayList(records)))
+        }
         return START_STICKY
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() { if (::transport.isInitialized) transport.stop(); super.onDestroy() }
     companion object {
         const val ACTION_STATUS = "org.iaogpt.edge.STATUS"
+        const val ACTION_EXPORT_EVIDENCE = "org.iaogpt.edge.EXPORT_EVIDENCE"
         const val ACTION_DIAL = "org.iaogpt.edge.DIAL"
         const val ACTION_BOOTSTRAP = "org.iaogpt.edge.BOOTSTRAP"
         const val EXTRA_ERROR = "error"
@@ -54,11 +60,13 @@ class EdgeNodeService : Service() {
         const val EXTRA_LISTEN_ADDRESS = "listen_address"
         const val EXTRA_CONNECTIONS = "connections"
         const val EXTRA_CONNECTED_PEERS = "connected_peers"
+        const val EXTRA_EVIDENCE = "signed_connection_evidence"
         const val EXTRA_ADDRESS = "address"
         fun start(context: Context) { context.startForegroundService(Intent(context, EdgeNodeService::class.java)) }
         fun stop(context: Context) { context.stopService(Intent(context, EdgeNodeService::class.java)) }
         fun startNetworkOnly(context: Context) = start(context)
         fun requestStatus(context: Context) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_STATUS)) }
+        fun exportEvidence(context: Context) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_EXPORT_EVIDENCE)) }
         fun dial(context: Context, address: String) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(EdgeNodeService.ACTION_DIAL).putExtra(EdgeNodeService.EXTRA_ADDRESS,address)) }
         fun bootstrap(context: Context, address: String) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_BOOTSTRAP).putExtra(EXTRA_ADDRESS,address)) }
         private fun publish(c: Context, key: String, value: String) { c.sendBroadcast(Intent(ACTION_STATUS).setPackage(c.packageName).putExtra(key,value)) }
