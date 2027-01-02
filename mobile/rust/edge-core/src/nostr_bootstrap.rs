@@ -39,9 +39,15 @@ fn is_public_multiaddr(address: &Multiaddr) -> bool {
                 let documentation = (octets[0] == 192 && octets[1] == 0 && octets[2] == 2)
                     || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
                     || (octets[0] == 203 && octets[1] == 0 && octets[2] == 113);
-                if ip.is_unspecified() || ip.is_private() || ip.is_loopback() ||
-                    ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() ||
-                    shared_space || documentation {
+                if ip.is_unspecified()
+                    || ip.is_private()
+                    || ip.is_loopback()
+                    || ip.is_link_local()
+                    || ip.is_multicast()
+                    || ip.is_broadcast()
+                    || shared_space
+                    || documentation
+                {
                     return false;
                 }
                 saw_public_ip = true;
@@ -51,8 +57,13 @@ fn is_public_multiaddr(address: &Multiaddr) -> bool {
                 let unique_local = segments[0] & 0xfe00 == 0xfc00;
                 let link_local = segments[0] & 0xffc0 == 0xfe80;
                 let documentation = segments[0] == 0x2001 && segments[1] == 0x0db8;
-                if ip.is_unspecified() || ip.is_loopback() || unique_local ||
-                    link_local || ip.is_multicast() || documentation {
+                if ip.is_unspecified()
+                    || ip.is_loopback()
+                    || unique_local
+                    || link_local
+                    || ip.is_multicast()
+                    || documentation
+                {
                     return false;
                 }
                 saw_public_ip = true;
@@ -78,16 +89,18 @@ fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
     let tags = object.get("tags")?;
     let content = object.get("content")?.as_str()?;
 
-    if kind != EVENT_KIND || content.len() > MAX_ANNOUNCEMENT_BYTES ||
-        created_at > now_seconds.saturating_add(60) ||
-        now_seconds.saturating_sub(created_at) > MAX_EVENT_AGE_SECS {
+    if kind != EVENT_KIND
+        || content.len() > MAX_ANNOUNCEMENT_BYTES
+        || created_at > now_seconds.saturating_add(60)
+        || now_seconds.saturating_sub(created_at) > MAX_EVENT_AGE_SECS
+    {
         return None;
     }
     let tagged = tags.as_array()?.iter().any(|tag| {
         tag.as_array().is_some_and(|values| {
-            values.len() >= 2 &&
-                values[0].as_str() == Some("t") &&
-                values[1].as_str() == Some(DISCOVERY_TAG)
+            values.len() >= 2
+                && values[0].as_str() == Some("t")
+                && values[1].as_str() == Some(DISCOVERY_TAG)
         })
     });
     if !tagged {
@@ -97,7 +110,8 @@ fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
     let pubkey_bytes = decode_hex::<32>(pubkey)?;
     let signature_bytes = decode_hex::<64>(signature)?;
     let id_bytes = decode_hex::<32>(id)?;
-    let canonical = serde_json::to_vec(&json!([0, pubkey, created_at, kind, tags, content])).ok()?;
+    let canonical =
+        serde_json::to_vec(&json!([0, pubkey, created_at, kind, tags, content])).ok()?;
     let expected_id: [u8; 32] = Sha256::digest(canonical).into();
     if expected_id != id_bytes {
         return None;
@@ -129,8 +143,9 @@ pub fn verify_bootstrap_event(
     let mut announcement: Value = serde_json::from_str(content).ok()?;
     let object = announcement.as_object_mut()?;
     let signature_hex = object.remove("signature")?.as_str()?.to_owned();
-    if object.get("schema")?.as_str()? != ANNOUNCEMENT_SCHEMA ||
-        object.get("network_id")?.as_str()? != expected_network_id {
+    if object.get("schema")?.as_str()? != ANNOUNCEMENT_SCHEMA
+        || object.get("network_id")?.as_str()? != expected_network_id
+    {
         return None;
     }
     let peer_id_text = object.get("peer_id")?.as_str()?.to_owned();
@@ -138,9 +153,10 @@ pub fn verify_bootstrap_event(
     let address_text = object.get("multiaddr")?.as_str()?.to_owned();
     let issued_at = object.get("issued_at")?.as_u64()?;
     let expires_at = object.get("expires_at")?.as_u64()?;
-    if issued_at > now_seconds.saturating_mul(1000).saturating_add(60_000) ||
-        expires_at <= now_seconds.saturating_mul(1000) ||
-        expires_at.saturating_sub(issued_at) > 180_000 {
+    if issued_at > now_seconds.saturating_mul(1000).saturating_add(60_000)
+        || expires_at <= now_seconds.saturating_mul(1000)
+        || expires_at.saturating_sub(issued_at) > 180_000
+    {
         return None;
     }
 
@@ -152,7 +168,10 @@ pub fn verify_bootstrap_event(
     signed_message.extend_from_slice(SIGNING_DOMAIN);
     signed_message.extend_from_slice(&canonical_body);
     verifying_key
-        .verify(&signed_message, &Ed25519Signature::from_bytes(&signature_bytes))
+        .verify(
+            &signed_message,
+            &Ed25519Signature::from_bytes(&signature_bytes),
+        )
         .ok()?;
 
     let mut protobuf_key = vec![0x08, 0x01, 0x12, 0x20];
@@ -186,7 +205,9 @@ mod tests {
         let mut protobuf_key = vec![0x08, 0x01, 0x12, 0x20];
         protobuf_key.extend_from_slice(&public);
         let peer_id = identity::PublicKey::try_decode_protobuf(&protobuf_key)
-            .unwrap().to_peer_id().to_string();
+            .unwrap()
+            .to_peer_id()
+            .to_string();
         let address = address_template.replace("{peer}", &peer_id);
         let body = json!({
             "schema": ANNOUNCEMENT_SCHEMA,
@@ -203,18 +224,27 @@ mod tests {
         signed.extend_from_slice(&canonical_body);
         let signature = identity.sign(&signed);
         let mut content = body;
-        content["signature"] = json!(signature.to_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>());
+        content["signature"] = json!(signature
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>());
         let content = serde_json::to_string(&content).unwrap();
 
         let secret = SecretKey::from_slice(&[17u8; 32]).unwrap();
         let secp = Secp256k1::new();
         let keypair = Keypair::from_secret_key(&secp, &secret);
         let (xonly, _) = XOnlyPublicKey::from_keypair(&keypair);
-        let pubkey = xonly.serialize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let pubkey = xonly
+            .serialize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
         let tags = json!([["t", DISCOVERY_TAG]]);
         let event_id: [u8; 32] = Sha256::digest(
-            serde_json::to_vec(&json!([0, pubkey, now, EVENT_KIND, tags, content])).unwrap()
-        ).into();
+            serde_json::to_vec(&json!([0, pubkey, now, EVENT_KIND, tags, content])).unwrap(),
+        )
+        .into();
         let message = Message::from_digest(event_id);
         let event_signature = secp.sign_schnorr_no_aux_rand(&message, &keypair);
         json!({
@@ -225,8 +255,10 @@ mod tests {
             "tags": tags,
             "content": content,
             "sig": event_signature.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>()
-        }).to_string()
+        })
+        .to_string()
     }
+
     #[test]
     fn accepts_valid_event_with_ed25519_bound_public_peer_address() {
         let now = 1_800_000_000;
@@ -251,6 +283,9 @@ mod tests {
     fn rejects_wrong_mesh_identifier() {
         let now = 1_800_000_000;
         let event = signed_event(now, "/ip4/8.8.8.8/tcp/4001/p2p/{peer}", "mesh-v1");
-        assert_eq!(verify_bootstrap_event(event, "other-mesh".into(), now), None);
+        assert_eq!(
+            verify_bootstrap_event(event, "other-mesh".into(), now),
+            None
+        );
     }
 }
