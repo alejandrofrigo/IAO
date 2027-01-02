@@ -12,6 +12,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 const EVENT_KIND: u64 = 30_078;
 const TOPIC_TAG: &str = "iaogpt-genesis-v1";
 const IDENTIFIER_TAG: &str = "iaogpt-genesis-bootstrap-v1";
+const SUBSCRIPTION_ID: &str = "iaogpt-genesis-bootstrap-v1";
 const MAX_RELAY_FRAME_BYTES: usize = 64 * 1024;
 const DEFAULT_RELAYS: [&str; 4] = [
     "wss://relay.damus.io",
@@ -53,7 +54,7 @@ pub(crate) fn configured_relays() -> Vec<String> {
 fn subscription_request(now_seconds: u64) -> String {
     json!([
         "REQ",
-        "iaogpt-genesis-bootstrap-v1",
+        SUBSCRIPTION_ID,
         {
             "kinds": [EVENT_KIND],
             "#t": [TOPIC_TAG],
@@ -62,6 +63,16 @@ fn subscription_request(now_seconds: u64) -> String {
         }
     ])
     .to_string()
+}
+
+fn event_from_relay_frame(frame: &Value) -> Option<&Value> {
+    let parts = frame.as_array()?;
+    if parts.first()?.as_str()? != "EVENT"
+        || parts.get(1)?.as_str()? != SUBSCRIPTION_ID
+    {
+        return None;
+    }
+    parts.get(2)
 }
 
 /// Maintain one independent relay subscription and reconnect with bounded
@@ -99,13 +110,7 @@ pub(crate) async fn run_relay(
                             let Ok(value) = serde_json::from_str::<Value>(&frame) else {
                                 continue;
                             };
-                            let Some(parts) = value.as_array() else {
-                                continue;
-                            };
-                            if parts.first().and_then(Value::as_str) != Some("EVENT") {
-                                continue;
-                            }
-                            let Some(event) = parts.get(2) else {
+                            let Some(event) = event_from_relay_frame(&value) else {
                                 continue;
                             };
                             let Ok(event_json) = serde_json::to_string(event) else {
