@@ -6,7 +6,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from omega.chatgo_a2a import ChatGoA2AClient, ChatGoA2AError
+from omega.chatgo_a2a import ChatGoA2AClient
 
 
 class _Handler(BaseHTTPRequestHandler):
