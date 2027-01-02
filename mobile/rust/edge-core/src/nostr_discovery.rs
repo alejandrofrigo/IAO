@@ -197,6 +197,13 @@ mod tests {
     }
 
     #[test]
+    fn subscription_includes_public_and_onion_replaceable_announcements() {
+        let request: Value = serde_json::from_str(&subscription_request(1_800_000_000)).unwrap();
+        assert_eq!(request[2]["#d"][0], IDENTIFIER_TAG);
+        assert_eq!(request[2]["#d"][1], ONION_IDENTIFIER_TAG);
+    }
+
+    #[test]
     fn subscription_requests_retained_genesis_replaceable_events() {
         let request: Value = serde_json::from_str(&subscription_request(1_800_000_000)).unwrap();
         assert_eq!(request[0], "REQ");
