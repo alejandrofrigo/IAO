@@ -115,11 +115,6 @@ class MainActivity : Activity() {
             }
         }
 
-        val peerAddress = EditText(this).apply {
-            hint = "Multiaddress P2P (/ip4/.../p2p/...) o Tor tor://<v3-onion>.onion/<PeerID> (Orbot SOCKS5 127.0.0.1:9050 activo)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setSingleLine(true)
-        }
         peerStatus = TextView(this).apply { textSize = 13f }
         fun refreshPeerStatus() {
             val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
@@ -151,7 +146,7 @@ class MainActivity : Activity() {
                     participation.enableNetworkOnlyByOwnerAction(signedConsent)
                     EdgeNodeService.startNetworkOnly(this@MainActivity)
                     refresh("Aceptación explícita firmada y guardada. IAOGPT activa el nodo P2P en modo solo red; no se almacena nada y no se habilita CPU ni inferencia.")
-                    peerStatus.text = "Nodo de red iniciado; introduce una dirección de otro peer para completar el intercambio autenticado."
+                    peerStatus.text = "Genesis Solo activo: buscando pares y conectando automáticamente. No se requiere introducir direcciones."
                 } catch (failure: Exception) {
                     refresh("No se pudo aceptar la invitación: ${failure.message ?: "error de consentimiento"}")
                 } finally {
@@ -160,22 +155,6 @@ class MainActivity : Activity() {
             }
         }
 
-        val connectPeer = Button(this).apply {
-            text = "Conectar con otro nodo P2P"
-            setOnClickListener {
-                try {
-                    check(participation.isNetworkConsentActive()) { "EDGE_SIGNED_NETWORK_CONSENT_REQUIRED: acepta primero la invitación de IAOGPT." }
-                    val address = peerAddress.text.toString().trim()
-                    require(address.isNotEmpty() && address.contains("/p2p/")) {
-                        "Introduce una multiaddress completa que termine en /p2p/PeerID."
-                    }
-                    EdgeNodeService.bootstrap(this@MainActivity, address)
-                    peerStatus.text = "Bootstrap P2P/DHT solicitado. Se guardará la dirección pública y se intentará incorporarse a Kademlia; esto aún no confirma una conexión autenticada."
-                } catch (failure: Exception) {
-                    peerStatus.text = "No se pudo iniciar la conexión: ${failure.message ?: "multiaddress inválida"}"
-                }
-            }
-        }
         val inspectNode = Button(this).apply {
             text = "Actualizar estado del nodo"
             setOnClickListener { refreshPeerStatus() }
@@ -239,13 +218,6 @@ class MainActivity : Activity() {
             }
         }
 
-        val exportEvidence = Button(this).apply {
-            text = "Exportar evidencia firmada de Genesis Solo"
-            setOnClickListener {
-                EdgeNodeService.exportEvidence(this@MainActivity)
-            }
-        }
-
         val disable = Button(this).apply {
             text = "Pausar y revocar participación"
             setOnClickListener {
@@ -299,10 +271,7 @@ class MainActivity : Activity() {
             addView(batteryConsent)
             addView(status)
             addView(enable)
-            addView(peerAddress)
-            addView(connectPeer)
             addView(inspectNode)
-            addView(exportEvidence)
             addView(peerStatus)
             addView(disable)
         }
