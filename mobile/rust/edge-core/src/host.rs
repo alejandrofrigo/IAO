@@ -16,7 +16,7 @@ use crate::{
 };
 #[cfg(feature = "server-node")]
 use crate::dht_record_store::DurableRecordStore;
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use futures::StreamExt;
 use libp2p::{
     autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
@@ -696,6 +696,16 @@ fn handle_edge_request(
     identity_seed: &[u8],
     storage: &Arc<Mutex<Option<StorageConfig>>>,
 ) -> serde_json::Value {
+    handle_edge_request_from_peer(request, local_peer, local_peer, identity_seed, storage)
+}
+
+fn handle_edge_request_from_peer(
+    request: serde_json::Value,
+    remote_peer: &PeerId,
+    local_peer: &PeerId,
+    identity_seed: &[u8],
+    storage: &Arc<Mutex<Option<StorageConfig>>>,
+) -> serde_json::Value {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
     use sha2::{Digest, Sha256};
@@ -744,6 +754,22 @@ fn handle_edge_request(
                 serde_json::json!({"type":"edge.peer.identity","descriptor":descriptor,"network_id":network_id})
             }
             Err(_) => serde_json::json!({"type":"error","code":"PEER_IDENTITY_DESCRIPTOR_FAILED"}),
+        };
+    }
+    if request.get("type").and_then(|value| value.as_str()) == Some("edge.peer.evidence") {
+        if request.as_object().map(|fields| fields.len()) != Some(2) {
+            return serde_json::json!({"type":"error","code":"PEER_EVIDENCE_SCHEMA_INVALID"});
+        }
+        let Some(serialized) = request.get("evidence").and_then(|value| value.as_str()) else {
+            return serde_json::json!({"type":"error","code":"PEER_EVIDENCE_REQUIRED"});
+        };
+        return match verify_signed_connection_evidence(serialized, remote_peer, local_peer) {
+            Some(digest) => serde_json::json!({
+                "type":"edge.peer.evidence.accepted",
+                "digest":digest,
+                "peer_id":local_peer.to_string()
+            }),
+            None => serde_json::json!({"type":"error","code":"PEER_EVIDENCE_REJECTED"}),
         };
     }
     let Some(config) = storage.lock().ok().and_then(|v| v.clone()) else {
@@ -1293,12 +1319,25 @@ fn append_signed_connection_evidence(
     transport: &str,
     event_type: &str,
     remote_descriptor: Option<&str>,
-) {
-    let Ok(seed) = <[u8; 32]>::try_from(identity_seed) else {
-        return;
-    };
+) -> Option<String> {
+    let seed = <[u8; 32]>::try_from(identity_seed).ok()?;
     let signing_key = SigningKey::from_bytes(&seed);
     let public_key = signing_key.verifying_key().to_bytes();
+    let issued_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let local_descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
+        identity_seed.to_vec(),
+        network_id.to_owned(),
+        "1.0".to_owned(),
+        issued_at,
+        issued_at + 300,
+        nonce.to_owned(),
+        true,
+        false,
+        0,
+    ).ok()?;
     let body = serde_json::json!({
         "schema": "IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1",
         "event": event_type,
@@ -1307,35 +1346,109 @@ fn append_signed_connection_evidence(
         "network_id": network_id,
         "challenge_nonce": nonce,
         "transport": transport,
+        "local_signed_descriptor": local_descriptor,
         "remote_signed_descriptor": remote_descriptor,
         "local_attestation_only": true,
-        "issued_at": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs(),
+        "issued_at": issued_at,
         "public_key": public_key.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
     });
-    let Ok(canonical) = serde_json::to_vec(&body) else {
-        return;
-    };
-    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\0".to_vec();
+    let canonical = serde_json::to_vec(&body).ok()?;
+    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\\0".to_vec();
     message.extend_from_slice(&canonical);
     let signature = signing_key.sign(&message);
     let mut record = body;
     record["signature"] = serde_json::Value::String(
-        signature
-            .to_bytes()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
+        signature.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect(),
     );
-    if let Ok(serialized) = serde_json::to_string(&record) {
-        if let Ok(mut records) = evidence.lock() {
-            if records.len() < 256 {
-                records.push(serialized);
-            }
+    let serialized = serde_json::to_string(&record).ok()?;
+    if let Ok(mut records) = evidence.lock() {
+        if records.len() < 256 {
+            records.push(serialized.clone());
         }
     }
+    Some(serialized)
+}
+
+fn decode_evidence_hex(value: &str, expected_bytes: usize) -> Option<Vec<u8>> {
+    if value.len() != expected_bytes * 2 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    value.as_bytes().chunks_exact(2).map(|pair| {
+        let text = std::str::from_utf8(pair).ok()?;
+        u8::from_str_radix(text, 16).ok()
+    }).collect()
+}
+
+/// Verify the sender's attestation and both nonce-bound peer descriptors.
+/// Evidence is accepted only on the already Noise-authenticated connection.
+fn verify_signed_connection_evidence(
+    serialized: &str,
+    sender_peer: &PeerId,
+    receiver_peer: &PeerId,
+) -> Option<String> {
+    use sha2::{Digest, Sha256};
+
+    if serialized.len() > 32 * 1024 {
+        return None;
+    }
+    let record: serde_json::Value = serde_json::from_str(serialized).ok()?;
+    let object = record.as_object()?;
+    if object.len() != 13
+        || record.get("schema").and_then(|value| value.as_str())
+            != Some("IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1")
+        || record.get("local_attestation_only").and_then(|value| value.as_bool()) != Some(true)
+        || record.get("local_peer_id").and_then(|value| value.as_str()) != Some(sender_peer.to_string().as_str())
+        || record.get("remote_peer_id").and_then(|value| value.as_str()) != Some(receiver_peer.to_string().as_str())
+    {
+        return None;
+    }
+    let network_id = record.get("network_id")?.as_str()?;
+    let nonce = record.get("challenge_nonce")?.as_str()?;
+    if !is_supported_mesh_network(network_id) || !is_lower_hex_string(nonce, 64) {
+        return None;
+    }
+    let issued_at = record.get("issued_at")?.as_i64()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    if issued_at > now + 60 || now - issued_at > 300 {
+        return None;
+    }
+    let local_descriptor = record.get("local_signed_descriptor")?.as_str()?;
+    let remote_descriptor = record.get("remote_signed_descriptor")?.as_str()?;
+    if !descriptor_matches_authenticated_peer(local_descriptor, &sender_peer.to_string())
+        || !descriptor_matches_authenticated_peer(remote_descriptor, &receiver_peer.to_string())
+        || !crate::self_certifying::verify_self_signed_peer_descriptor(
+            local_descriptor.to_owned(), network_id.to_owned(), nonce.to_owned(), now,
+        )
+        || !crate::self_certifying::verify_self_signed_peer_descriptor(
+            remote_descriptor.to_owned(), network_id.to_owned(), nonce.to_owned(), now,
+        )
+    {
+        return None;
+    }
+    let local_descriptor_json: serde_json::Value =
+        serde_json::from_str(local_descriptor).ok()?;
+    let public_key_hex = record.get("public_key")?.as_str()?;
+    if local_descriptor_json.get("public_key").and_then(|value| value.as_str())
+        != Some(public_key_hex)
+    {
+        return None;
+    }
+    let public_key_bytes = decode_evidence_hex(public_key_hex, 32)?;
+    let public_key_array: [u8; 32] = public_key_bytes.try_into().ok()?;
+    let verifying_key = VerifyingKey::from_bytes(&public_key_array).ok()?;
+    let signature_hex = record.get("signature")?.as_str()?;
+    let signature_bytes = decode_evidence_hex(signature_hex, 64)?;
+    let signature = Signature::from_slice(&signature_bytes).ok()?;
+    let mut unsigned = record.clone();
+    unsigned.as_object_mut()?.remove("signature")?;
+    let canonical = serde_json::to_vec(&unsigned).ok()?;
+    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\\0".to_vec();
+    message.extend_from_slice(&canonical);
+    verifying_key.verify(&message, &signature).ok()?;
+    Some(format!("{:x}", Sha256::digest(&canonical)))
 }
 
 async fn run_swarm(
@@ -1682,7 +1795,7 @@ async fn run_swarm(
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dcutr(event)) => {
                         if let Some((network_id, nonce, remote_descriptor)) = authenticated_sessions.get(&event.remote_peer_id) {
-                            append_signed_connection_evidence(
+                            if let Some(record) = append_signed_connection_evidence(
                                 &identity_seed,
                                 &signed_connection_evidence,
                                 &swarm.local_peer_id().to_string(),
@@ -1696,7 +1809,15 @@ async fn run_swarm(
                                     "dcutr_direct_upgrade_failed"
                                 },
                                 Some(remote_descriptor),
-                            );
+                            ) {
+                                let request = serde_json::json!({
+                                    "type":"edge.peer.evidence",
+                                    "evidence":record
+                                });
+                                let _ = swarm.behaviour_mut().edge.send_request(
+                                    &event.remote_peer_id, request,
+                                );
+                            }
                         }
                         if event.result.is_ok() {
                             eprintln!(
@@ -1721,9 +1842,11 @@ async fn run_swarm(
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
-                        peer: _, message: request_response::Message::Request { request, channel, .. }, ..
+                        peer, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
-                        let response = handle_edge_request(request, &local_peer_id, &identity_seed, &storage);
+                        let response = handle_edge_request_from_peer(
+                            request, &peer, &local_peer_id, &identity_seed, &storage,
+                        );
                         if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
                             if let (Some(manifest_id), Some(index)) = (
                                 response.get("receipt").and_then(|v| v.get("manifest_id")).and_then(|v| v.as_str()),
@@ -1777,7 +1900,7 @@ async fn run_swarm(
                                     .get(&peer)
                                     .cloned()
                                     .unwrap_or_else(|| "transport-unclassified".to_owned());
-                                append_signed_connection_evidence(
+                                if let Some(record) = append_signed_connection_evidence(
                                     &identity_seed,
                                     &signed_connection_evidence,
                                     &swarm.local_peer_id().to_string(),
@@ -1787,7 +1910,13 @@ async fn run_swarm(
                                     &path,
                                     "noise_identity_authenticated",
                                     response.get("descriptor").and_then(|value| value.as_str()),
-                                );
+                                ) {
+                                    let request = serde_json::json!({
+                                        "type":"edge.peer.evidence",
+                                        "evidence":record
+                                    });
+                                    let _ = swarm.behaviour_mut().edge.send_request(&peer, request);
+                                }
                             }
                         }
                     }
