@@ -1863,7 +1863,7 @@ async fn run_swarm(
                                             libp2p::multiaddr::Protocol::P2p(peer_id.clone()),
                                         );
                                         swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
-                                        onion_dial_routes.insert(peer_id, dial_addr.clone());
+                                        onion_dial_routes.insert(peer_id.clone(), dial_addr.clone());
                                         onion_bridge_tasks.push(task);
                                         if !swarm.is_connected(&peer_id) {
                                             let _ = swarm.dial(dial_addr);
