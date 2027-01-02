@@ -1202,6 +1202,8 @@ fn build_swarm(
     let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
     seed.zeroize();
     let local_peer_id = keypair.public().to_peer_id();
+    #[cfg(not(feature = "server-node"))]
+    let _ = &dht_store_path;
     // Server nodes persist their own DHT records. Mobile Genesis Solo uses
     // libp2p's bounded in-memory store so network-only consent never creates
     // a durable DHT database on the phone.
