@@ -239,6 +239,28 @@ mod tests {
     }
 
     #[test]
+    fn onion_publication_uses_independent_replaceable_tag_and_v3_verification() {
+        let seed = [47u8; 32];
+        let network_id = "c".repeat(64);
+        let mut identity_seed = seed;
+        let peer_id = identity::Keypair::ed25519_from_bytes(&mut identity_seed)
+            .unwrap().public().to_peer_id();
+        let address = format!(
+            "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd:4001/p2p/{peer_id}"
+        );
+        let event = signed_event(&seed, &network_id, &address).expect("valid onion announcement");
+        assert_eq!(event["tags"][0][1], ONION_IDENTIFIER_TAG);
+        assert_eq!(
+            crate::verify_bootstrap_event(
+                serde_json::to_string(&event).unwrap(),
+                network_id,
+                unix_time_seconds()
+            ),
+            Some(address)
+        );
+    }
+
+    #[test]
     fn publication_refuses_private_or_unbound_addresses() {
         let seed = [43u8; 32];
         let network_id = "b".repeat(64);
