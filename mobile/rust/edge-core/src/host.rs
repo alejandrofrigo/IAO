@@ -1073,6 +1073,15 @@ fn parse_onion_bootstrap_address(raw: &str) -> Option<(String, u16, PeerId)> {
     Some((hostname.to_owned(), port, PeerId::from_str(peer_text).ok()?))
 }
 
+fn configured_onion_peer_address(peer_id: &PeerId) -> Option<String> {
+    let path = std::env::var("IAO_TOR_ONION_HOSTNAME_FILE")
+        .unwrap_or_else(|_| "/etc/iaogpt/onion-hostname".to_owned());
+    let raw = fs::read_to_string(path).ok()?;
+    let hostname = raw.trim().strip_suffix(".onion").unwrap_or(raw.trim()).to_ascii_lowercase();
+    if !is_valid_onion_v3_hostname(&hostname) { return None; }
+    Some(format!("/onion3/{hostname}:4001/p2p/{peer_id}"))
+}
+
 async fn start_tor_onion_bridge(
     onion_hostname: String, onion_port: u16,
 ) -> Result<(u16, tokio::task::JoinHandle<()>), ()> {
@@ -1725,6 +1734,8 @@ async fn run_swarm(
     // bootstrap transports. Only signed, fresh, public addresses are forwarded
     // to the existing libp2p bootstrap path; relays never authenticate peers.
     let (published_address_tx, published_address_rx) = tokio::sync::watch::channel(None::<String>);
+    let (_onion_address_tx, onion_address_rx) =
+        tokio::sync::watch::channel(configured_onion_peer_address(&local_peer_id));
     if let Ok(network_id) =
         crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
     {
@@ -1732,6 +1743,11 @@ async fn run_swarm(
             Zeroizing::new(identity_seed.to_vec()),
             network_id.clone(),
             published_address_rx,
+        ));
+        tokio::spawn(crate::nostr_publisher::run(
+            Zeroizing::new(identity_seed.to_vec()),
+            network_id.clone(),
+            onion_address_rx,
         ));
         for relay_url in crate::nostr_discovery::configured_relays() {
             let relay_network_id = network_id.clone();
