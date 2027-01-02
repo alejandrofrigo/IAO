@@ -125,6 +125,23 @@ pub(crate) async fn run_relay(
                                 continue;
                             };
                             if accepted.insert(address.clone()) {
+                                // A signed peer may advertise a public Circuit Relay v2
+                                // route. Reuse that independently advertised relay as a
+                                // reservation candidate, then dial the peer through the
+                                // same circuit. The relay's Noise identity is still checked
+                                // by libp2p; the Nostr event alone never authenticates it.
+                                if let Some((relay_address, _destination)) =
+                                    address.split_once("/p2p-circuit/p2p/")
+                                {
+                                    if command_tx
+                                        .send(super::host::HostCommand::EnableRelay(
+                                            relay_address.to_owned(),
+                                        ))
+                                        .is_err()
+                                    {
+                                        return;
+                                    }
+                                }
                                 if command_tx
                                     .send(super::host::HostCommand::Bootstrap(address))
                                     .is_err()
