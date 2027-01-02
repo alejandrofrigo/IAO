@@ -34,8 +34,11 @@ fn decode_hex<const N: usize>(value: &str) -> Option<[u8; N]> {
 }
 
 fn is_public_multiaddr(address: &Multiaddr) -> bool {
-    let mut saw_public_ip = false;
-    for component in address.iter() {
+    let components: Vec<_> = address.iter().collect();
+    let mut public_transport = false;
+    let mut public_transport_before_circuit = false;
+    let mut circuit_index = None;
+    for (index, component) in components.iter().enumerate() {
         match component {
             libp2p::multiaddr::Protocol::Ip4(ip) => {
                 let octets = ip.octets();
@@ -54,7 +57,10 @@ fn is_public_multiaddr(address: &Multiaddr) -> bool {
                 {
                     return false;
                 }
-                saw_public_ip = true;
+                public_transport = true;
+                if circuit_index.is_none() {
+                    public_transport_before_circuit = true;
+                }
             }
             libp2p::multiaddr::Protocol::Ip6(ip) => {
                 let segments = ip.segments();
@@ -70,17 +76,43 @@ fn is_public_multiaddr(address: &Multiaddr) -> bool {
                 {
                     return false;
                 }
-                saw_public_ip = true;
+                public_transport = true;
+                if circuit_index.is_none() {
+                    public_transport_before_circuit = true;
+                }
             }
             libp2p::multiaddr::Protocol::Dns(_)
             | libp2p::multiaddr::Protocol::Dns4(_)
             | libp2p::multiaddr::Protocol::Dns6(_)
-            | libp2p::multiaddr::Protocol::Dnsaddr(_)
-            | libp2p::multiaddr::Protocol::P2pCircuit => return false,
+            | libp2p::multiaddr::Protocol::Dnsaddr(_) => return false,
+            libp2p::multiaddr::Protocol::P2pCircuit => {
+                // Relay routes must be exactly:
+                // public transport /p2p/<relay>/p2p-circuit/p2p/<destination>.
+                // The destination is checked against the signed Ed25519 PeerID below.
+                if circuit_index.is_some()
+                    || index == 0
+                    || index + 2 != components.len()
+                    || !matches!(
+                        components.get(index - 1),
+                        Some(libp2p::multiaddr::Protocol::P2p(_))
+                    )
+                    || !matches!(
+                        components.get(index + 1),
+                        Some(libp2p::multiaddr::Protocol::P2p(_))
+                    )
+                {
+                    return false;
+                }
+                circuit_index = Some(index);
+            }
             _ => {}
         }
     }
-    saw_public_ip
+    if circuit_index.is_some() {
+        public_transport_before_circuit
+    } else {
+        public_transport
+    }
 }
 
 fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
@@ -220,7 +252,12 @@ mod tests {
             .unwrap()
             .to_peer_id()
             .to_string();
-        let address = address_template.replace("{peer}", &peer_id);
+        let mut relay_seed = [32u8; 32];
+        let relay_key = identity::Keypair::ed25519_from_bytes(&mut relay_seed).unwrap();
+        let relay_peer = relay_key.public().to_peer_id().to_string();
+        let address = address_template
+            .replace("{peer}", &peer_id)
+            .replace("{relay}", &relay_peer);
         let body = json!({
             "schema": ANNOUNCEMENT_SCHEMA,
             "network_id": network_id,
@@ -289,6 +326,32 @@ mod tests {
         let now = 1_800_000_000;
         let event = signed_event(now, "/ip4/127.0.0.1/tcp/4001/p2p/{peer}", "mesh-v1");
         assert_eq!(verify_bootstrap_event(event, "mesh-v1".into(), now), None);
+    }
+
+    #[test]
+    fn accepts_verified_public_circuit_relay_route_for_signed_peer() {
+        let now = 1_800_000_000;
+        let address = "/ip4/8.8.8.8/tcp/4001/p2p/{relay}/p2p-circuit/p2p/{peer}";
+        let event = signed_event(now, address, "mesh-v1");
+        let parsed: Value = serde_json::from_str(&event).unwrap();
+        let content: Value = serde_json::from_str(parsed["content"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            verify_bootstrap_event(event, "mesh-v1".into(), now),
+            Some(content["multiaddr"].as_str().unwrap().to_owned())
+        );
+    }
+
+    #[test]
+    fn rejects_private_or_malformed_circuit_relay_routes() {
+        let now = 1_800_000_000;
+        for address in [
+            "/ip4/192.168.1.10/tcp/4001/p2p/{relay}/p2p-circuit/p2p/{peer}",
+            "/ip4/8.8.8.8/tcp/4001/p2p-circuit/p2p/{peer}",
+            "/ip4/8.8.8.8/tcp/4001/p2p/{relay}/p2p-circuit",
+        ] {
+            let event = signed_event(now, address, "mesh-v1");
+            assert_eq!(verify_bootstrap_event(event, "mesh-v1".into(), now), None);
+        }
     }
 
     #[test]
