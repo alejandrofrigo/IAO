@@ -1437,12 +1437,8 @@ async fn run_swarm(
             let relay_network_id = network_id.clone();
             let relay_command_tx = command_tx.clone();
             tokio::spawn(async move {
-                crate::nostr_discovery::run_relay(
-                    relay_url,
-                    relay_network_id,
-                    relay_command_tx,
-                )
-                .await;
+                crate::nostr_discovery::run_relay(relay_url, relay_network_id, relay_command_tx)
+                    .await;
             });
         }
     }
