@@ -11,7 +11,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::str::FromStr;
 
-const EVENT_KIND: u64 = 20_000;
+// NIP-33 parameterized replaceable event: unlike ephemeral kinds (20000+),
+// relays retain the latest announcement so a Genesis Solo node can discover
+// peers that published before it connected.
+const EVENT_KIND: u64 = 30_078;
+const DISCOVERY_D_TAG: &str = "iaogpt-genesis-bootstrap-v1";
 const DISCOVERY_TAG: &str = "iaogpt-genesis-v1";
 const ANNOUNCEMENT_SCHEMA: &str = "IAOGPT_GENESIS_BOOTSTRAP_V1";
 const SIGNING_DOMAIN: &[u8] = b"IAOGPT_GENESIS_BOOTSTRAP_V1\0";
@@ -96,14 +100,22 @@ fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
     {
         return None;
     }
-    let tagged = tags.as_array()?.iter().any(|tag| {
+    let tag_values = tags.as_array()?;
+    let has_topic = tag_values.iter().any(|tag| {
         tag.as_array().is_some_and(|values| {
             values.len() >= 2
                 && values[0].as_str() == Some("t")
                 && values[1].as_str() == Some(DISCOVERY_TAG)
         })
     });
-    if !tagged {
+    let has_replaceable_identifier = tag_values.iter().any(|tag| {
+        tag.as_array().is_some_and(|values| {
+            values.len() >= 2
+                && values[0].as_str() == Some("d")
+                && values[1].as_str() == Some(DISCOVERY_D_TAG)
+        })
+    });
+    if !has_topic || !has_replaceable_identifier {
         return None;
     }
 
@@ -240,7 +252,7 @@ mod tests {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        let tags = json!([["t", DISCOVERY_TAG]]);
+        let tags = json!([["d", DISCOVERY_D_TAG], ["t", DISCOVERY_TAG]]);
         let event_id: [u8; 32] = Sha256::digest(
             serde_json::to_vec(&json!([0, pubkey, now, EVENT_KIND, tags, content])).unwrap(),
         )
