@@ -48,7 +48,9 @@ class EdgeNodeService : Service() {
     }
     override fun onCreate() {
         super.onCreate()
-        TorClientController.requestStart(this.applicationContext)\n        renewalHandler.post(torMonitorTask)\n        val channel = "iaogpt-genesis-node"
+        TorClientController.requestStart(this.applicationContext)
+        renewalHandler.post(torMonitorTask)
+        val channel = "iaogpt-genesis-node"
         if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, "IAOGPT Genesis Mesh", NotificationManager.IMPORTANCE_LOW))
         val notification = NotificationCompat.Builder(this, channel).setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("IAOGPT Genesis Mesh").setContentText("Genesis Solo: descubrimiento y conexión P2P automáticos").setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -94,7 +96,8 @@ class EdgeNodeService : Service() {
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
-        renewalHandler.removeCallbacks(renewalTask)\n        renewalHandler.removeCallbacks(torMonitorTask)
+        renewalHandler.removeCallbacks(renewalTask)
+        renewalHandler.removeCallbacks(torMonitorTask)
         if (::transport.isInitialized) transport.stop()
         super.onDestroy()
     }
@@ -109,7 +112,8 @@ class EdgeNodeService : Service() {
         const val EXTRA_LISTEN_ADDRESS = "listen_address"
         const val EXTRA_CONNECTIONS = "connections"
         const val EXTRA_CONNECTED_PEERS = "connected_peers"
-        const val EXTRA_EVIDENCE = "signed_connection_evidence"\n        const val EXTRA_TOR_STATUS = "tor_status"
+        const val EXTRA_EVIDENCE = "signed_connection_evidence"
+        const val EXTRA_TOR_STATUS = "tor_status"
         const val EXTRA_ADDRESS = "address"
         fun start(context: Context) { context.startForegroundService(Intent(context, EdgeNodeService::class.java)) }
         fun stop(context: Context) { context.stopService(Intent(context, EdgeNodeService::class.java)) }
