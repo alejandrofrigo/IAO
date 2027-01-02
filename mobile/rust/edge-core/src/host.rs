@@ -1430,9 +1430,16 @@ async fn run_swarm(
     // Start several independent Nostr relay subscriptions as replaceable
     // bootstrap transports. Only signed, fresh, public addresses are forwarded
     // to the existing libp2p bootstrap path; relays never authenticate peers.
+    let (published_address_tx, published_address_rx) =
+        tokio::sync::watch::channel(None::<String>);
     if let Ok(network_id) =
         crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
     {
+        tokio::spawn(crate::nostr_publisher::run(
+            Zeroizing::new(identity_seed.to_vec()),
+            network_id.clone(),
+            published_address_rx,
+        ));
         for relay_url in crate::nostr_discovery::configured_relays() {
             let relay_network_id = network_id.clone();
             let relay_command_tx = command_tx.clone();
@@ -1445,6 +1452,8 @@ async fn run_swarm(
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
     let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
+    let mut direct_public_address: Option<String> = None;
+    let mut relay_public_address: Option<String> = None;
 
     loop {
         tokio::select! {
@@ -1532,6 +1541,65 @@ async fn run_swarm(
             }
             event = swarm.select_next_some() => {
                 match event {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Autonat(
+                        autonat::Event::StatusChanged { new, .. }
+                    )) => {
+                        match new {
+                            autonat::NatStatus::Public(address) => {
+                                let local = *swarm.local_peer_id();
+                                let public_address = match address.iter().last() {
+                                    Some(libp2p::multiaddr::Protocol::P2p(peer)) if peer == local => address,
+                                    _ => address.with(libp2p::multiaddr::Protocol::P2p(local)),
+                                };
+                                direct_public_address = Some(public_address.to_string());
+                                let _ = published_address_tx.send(direct_public_address.clone());
+                            }
+                            autonat::NatStatus::Private | autonat::NatStatus::Unknown => {
+                                direct_public_address = None;
+                                let _ = published_address_tx.send(relay_public_address.clone());
+                            }
+                        }
+                    }
+                    SwarmEvent::NewListenAddr { address, .. }
+                        if address.iter().any(|part| matches!(
+                            part,
+                            libp2p::multiaddr::Protocol::P2pCircuit
+                        )) =>
+                    {
+                        let local = *swarm.local_peer_id();
+                        let route = match address.iter().last() {
+                            Some(libp2p::multiaddr::Protocol::P2p(peer)) if peer == local => address,
+                            _ => address.with(libp2p::multiaddr::Protocol::P2p(local)),
+                        };
+                        relay_public_address = Some(route.to_string());
+                        // Prefer a verified direct public address; retain the relay
+                        // route as the automatic fallback while NAT is restrictive.
+                        let _ = published_address_tx.send(
+                            direct_public_address.clone().or(relay_public_address.clone())
+                        );
+                    }
+                    SwarmEvent::ListenerClosed { addresses, .. }
+                        if addresses.iter().any(|address| address.iter().any(|part| matches!(
+                            part,
+                            libp2p::multiaddr::Protocol::P2pCircuit
+                        ))) =>
+                    {
+                        relay_public_address = None;
+                        let _ = published_address_tx.send(direct_public_address.clone());
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Dcutr(event)) => {
+                        if event.result.is_ok() {
+                            eprintln!(
+                                "IAOGPT_DCUTR_DIRECT_UPGRADE peer={}",
+                                event.remote_peer_id
+                            );
+                        } else {
+                            eprintln!(
+                                "IAOGPT_DCUTR_DIRECT_UPGRADE_FAILED peer={}",
+                                event.remote_peer_id
+                            );
+                        }
+                    }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Mdns(mdns::Event::Discovered(peers))) => {
                         // LAN discovery is active only while the owner has explicitly started
                         // the network-only node. mDNS hints are never persisted or trusted:
