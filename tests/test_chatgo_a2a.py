@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import unittest
@@ -68,6 +69,15 @@ class ChatGoA2ATests(unittest.TestCase):
         self.assertEqual(headers["Authorization"], "Bearer test-secret")
         self.assertEqual(payload["message"]["role"], "user")
         self.assertEqual(payload["message"]["parts"], [{"text": "hello Genesis"}])
+
+
+    def test_reasoning_handler_returns_federation_compatible_text(self) -> None:
+        self.client.send_message = lambda prompt: {
+            "task": {"messages": [{"parts": [{"text": f"reply: {prompt}"}]}]}
+        }
+        result = asyncio.run(self.client.reasoning_handler({"prompt": "hello"}))
+        self.assertEqual(result["content"], "reply: hello")
+        self.assertEqual(result["model"], "ChatGo A2A")
 
     def test_rejects_remote_plain_http(self) -> None:
         with self.assertRaisesRegex(ValueError, "HTTPS"):
