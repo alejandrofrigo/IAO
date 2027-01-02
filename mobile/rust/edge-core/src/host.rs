@@ -1198,7 +1198,8 @@ const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
 // Tor SOCKS bridge) but are never useful after process restart.
 fn is_persistable_bootstrap_address(address: &str) -> bool {
     let lower = address.to_ascii_lowercase();
-    !(lower.starts_with("/ip4/0.")
+    !(lower.starts_with("/onion3/")
+        || lower.starts_with("/ip4/0.")
         || lower.starts_with("/ip4/10.")
         || lower.starts_with("/ip4/127.")
         || lower.starts_with("/ip4/169.254.")
@@ -2198,9 +2199,18 @@ async fn run_swarm(
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                         let remote_address = endpoint.get_remote_address().to_string();
+                        let is_onion_tunnel = onion_dial_routes
+                            .get(&peer_id)
+                            .is_some_and(|route| {
+                                let suffix = format!("/p2p/{peer_id}");
+                                route
+                                    .to_string()
+                                    .strip_suffix(&suffix)
+                                    == Some(remote_address.as_str())
+                            });
                         let path = if remote_address.contains("/p2p-circuit") {
                             "relay"
-                        } else if onion_dial_routes.contains_key(&peer_id) {
+                        } else if is_onion_tunnel {
                             "tor_socks5"
                         } else {
                             "direct_or_lan"
