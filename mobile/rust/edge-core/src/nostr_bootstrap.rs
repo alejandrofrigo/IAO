@@ -47,9 +47,12 @@ fn is_public_multiaddr(address: &Multiaddr) -> bool {
                 saw_public_ip = true;
             }
             libp2p::multiaddr::Protocol::Ip6(ip) => {
-                let documentation = ip.segments()[0] == 0x2001 && ip.segments()[1] == 0x0db8;
-                if ip.is_unspecified() || ip.is_loopback() || ip.is_unique_local() ||
-                    ip.is_unicast_link_local() || ip.is_multicast() || documentation {
+                let segments = ip.segments();
+                let unique_local = segments[0] & 0xfe00 == 0xfc00;
+                let link_local = segments[0] & 0xffc0 == 0xfe80;
+                let documentation = segments[0] == 0x2001 && segments[1] == 0x0db8;
+                if ip.is_unspecified() || ip.is_loopback() || unique_local ||
+                    link_local || ip.is_multicast() || documentation {
                     return false;
                 }
                 saw_public_ip = true;
