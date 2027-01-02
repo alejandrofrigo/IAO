@@ -4,11 +4,13 @@ import asyncio
 import json
 import os
 import threading
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from omega.chatgo_a2a import ChatGoA2AClient
+from omega.chatgo_a2a import ChatGoA2AClient, client_from_environment
 from omega import llm_router
 
 
@@ -102,6 +104,28 @@ class ChatGoA2ATests(unittest.TestCase):
             )
             self.assertEqual(answer, "pong")
             self.assertEqual(model, "ChatGo Test Agent")
+
+    def test_auto_discovers_saved_local_chatgo_config(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / ".chatgo"
+            config_dir.mkdir()
+            (config_dir / "config.yaml").write_text(
+                'web_enabled: true\\nweb_token: "local-secret"\\n',
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {
+                "IAOGPT_CHATGO_A2A_URL": "",
+                "IAOGPT_CHATGO_A2A_TOKEN": "",
+            }), patch.object(Path, "home", return_value=Path(directory)):
+                client = client_from_environment()
+                self.assertIsNotNone(client)
+                self.assertEqual(client.base_url, "http://127.0.0.1:8422")
+                self.assertEqual(client._token, "local-secret")
+                provider = next(
+                    item for item in llm_router.providers()
+                    if item.get("transport") == "chatgo-a2a"
+                )
+                self.assertEqual(provider["url"], "http://127.0.0.1:8422")
 
     def test_rejects_remote_plain_http(self) -> None:
         with self.assertRaisesRegex(ValueError, "HTTPS"):
