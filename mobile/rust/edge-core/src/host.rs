@@ -41,7 +41,7 @@ struct EdgeBehaviour {
     dcutr: dcutr::Behaviour,
 }
 
-enum HostCommand {
+pub(super) enum HostCommand {
     Dial(String),
     Bootstrap(String),
     EnableRelay(String),
@@ -229,6 +229,7 @@ impl EdgeNode {
 
                 runtime.block_on(run_swarm(
                     command_rx,
+                    thread_command_tx.clone(),
                     ready_tx,
                     identity_seed,
                     thread_active_connections,
@@ -1248,6 +1249,7 @@ fn build_swarm(
 
 async fn run_swarm(
     mut command_rx: tokio_mpsc::UnboundedReceiver<HostCommand>,
+    command_tx: tokio_mpsc::UnboundedSender<HostCommand>,
     ready_tx: mpsc::SyncSender<Result<(String, String), ()>>,
     identity_seed: Zeroizing<Vec<u8>>,
     active_connections: Arc<AtomicU32>,
@@ -1422,6 +1424,25 @@ async fn run_swarm(
         }
         if let Ok(address) = Multiaddr::from_str(cached) {
             let _ = swarm.dial(address);
+        }
+    }
+    // Start several independent Nostr relay subscriptions as replaceable
+    // bootstrap transports. Only signed, fresh, public addresses are forwarded
+    // to the existing libp2p bootstrap path; relays never authenticate peers.
+    if let Ok(network_id) =
+        crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
+    {
+        for relay_url in crate::nostr_discovery::configured_relays() {
+            let relay_network_id = network_id.clone();
+            let relay_command_tx = command_tx.clone();
+            tokio::spawn(async move {
+                crate::nostr_discovery::run_relay(
+                    relay_url,
+                    relay_network_id,
+                    relay_command_tx,
+                )
+                .await;
+            });
         }
     }
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
