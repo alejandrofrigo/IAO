@@ -36,8 +36,8 @@ class EdgeNodeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() { if (::transport.isInitialized) transport.stop(); super.onDestroy() }
     companion object {
-        const val ACTION_STATUS="org.iaogpt.edge.STATUS", EdgeNodeService.ACTION_DIAL="org.iaogpt.edge.DIAL"
-        const val EXTRA_ERROR="error", EdgeNodeService.EXTRA_MESSAGE="message", EdgeNodeService.EXTRA_PEER_ID="peer_id", EdgeNodeService.EXTRA_LISTEN_ADDRESS="listen_address", EdgeNodeService.EXTRA_CONNECTIONS="connections", EdgeNodeService.EXTRA_CONNECTED_PEERS="connected_peers", EdgeNodeService.EXTRA_ADDRESS="address"
+        const val ACTION_STATUS="org.iaogpt.edge.STATUS", ACTION_DIAL="org.iaogpt.edge.DIAL"
+        const val EXTRA_ERROR="error", EXTRA_MESSAGE="message", EXTRA_PEER_ID="peer_id", EXTRA_LISTEN_ADDRESS="listen_address", EXTRA_CONNECTIONS="connections", EXTRA_CONNECTED_PEERS="connected_peers", EXTRA_ADDRESS="address"
         fun start(context: Context) { context.startForegroundService(Intent(context, EdgeNodeService::class.java)) }
         fun stop(context: Context) { context.stopService(Intent(context, EdgeNodeService::class.java)) }
         fun startNetworkOnly(context: Context) = start(context)
