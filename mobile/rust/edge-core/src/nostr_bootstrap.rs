@@ -169,6 +169,17 @@ fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
     Some(())
 }
 
+/// Validate a signed Tor v3 onion multiaddress without trusting its relay.
+fn is_valid_onion_bootstrap_address(raw: &str, expected_peer: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("/onion3/") else { return false; };
+    let Some((authority, suffix)) = rest.split_once("/p2p/") else { return false; };
+    if suffix.contains('/') || suffix != expected_peer { return false; }
+    let Some((hostname, port_text)) = authority.rsplit_once(':') else { return false; };
+    hostname.len() == 56
+        && hostname.bytes().all(|byte| byte.is_ascii_lowercase() && (byte.is_ascii_lowercase() || (b'2'..=b'7').contains(&byte)))
+        && port_text.parse::<u16>().is_ok_and(|port| port != 0)
+}
+
 /// Verify an untrusted Nostr event and return its public libp2p multiaddress.
 /// The embedded Ed25519 descriptor is authoritative; the Nostr author and
 /// relay are only transport metadata and confer no membership or capabilities.
@@ -226,6 +237,9 @@ pub fn verify_bootstrap_event(
         return None;
     }
 
+    if is_valid_onion_bootstrap_address(&address_text, &peer_id_text) {
+        return Some(address_text);
+    }
     let address = Multiaddr::from_str(&address_text).ok()?;
     let components: Vec<_> = address.iter().collect();
     let Some(libp2p::multiaddr::Protocol::P2p(address_peer)) = components.last() else {
@@ -313,6 +327,23 @@ mod tests {
         let now = 1_800_000_000;
         let address = "/ip4/8.8.8.8/tcp/4001/p2p/{peer}";
         let event = signed_event(now, address, "mesh-v1");
+        let parsed: Value = serde_json::from_str(&event).unwrap();
+        let content: Value = serde_json::from_str(parsed["content"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            verify_bootstrap_event(event, "mesh-v1".into(), now),
+            Some(content["multiaddr"].as_str().unwrap().to_owned())
+        );
+    }
+
+    #[test]
+    fn accepts_signed_tor_v3_onion_bootstrap_bound_to_peer_id() {
+        let now = 1_800_000_000;
+        let hostname = "a".repeat(56);
+        let event = signed_event(
+            now,
+            &format!("/onion3/{hostname}:4001/p2p/{{peer}}"),
+            "mesh-v1",
+        );
         let parsed: Value = serde_json::from_str(&event).unwrap();
         let content: Value = serde_json::from_str(parsed["content"].as_str().unwrap()).unwrap();
         assert_eq!(
