@@ -26,9 +26,9 @@ class EdgeNodeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (::transport.isInitialized && intent?.action == EdgeNodeService.ACTION_DIAL) {
             try { transport.dial(intent.getStringExtra(EdgeNodeService.EXTRA_ADDRESS) ?: error("P2P_ADDRESS_REQUIRED")); publish(this, EdgeNodeService.EXTRA_MESSAGE, "Dial iniciado; esperando autenticación Noise/Ed25519.") }
-            catch (e: Exception) { publish(this, EXTRA_ERROR, e.message ?: "P2P_DIAL_FAILED") }
+            catch (e: Exception) { publish(this, EdgeNodeService.EXTRA_ERROR, e.message ?: "P2P_DIAL_FAILED") }
         }
-        if (::transport.isInitialized && intent?.action == ACTION_STATUS) {
+        if (::transport.isInitialized && intent?.action == EdgeNodeService.ACTION_STATUS) {
             val s = transport.status(); publish(this, EdgeNodeService.EXTRA_PEER_ID, s.peerId); publish(this, EdgeNodeService.EXTRA_LISTEN_ADDRESS, s.listenAddress); publish(this, EdgeNodeService.EXTRA_CONNECTIONS, s.activeConnections.toInt()); publishPeers(this, s.connectedPeerIds)
         }
         return START_STICKY
@@ -36,8 +36,15 @@ class EdgeNodeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() { if (::transport.isInitialized) transport.stop(); super.onDestroy() }
     companion object {
-        const val ACTION_STATUS="org.iaogpt.edge.STATUS", ACTION_DIAL="org.iaogpt.edge.DIAL"
-        const val EXTRA_ERROR="error", EXTRA_MESSAGE="message", EXTRA_PEER_ID="peer_id", EXTRA_LISTEN_ADDRESS="listen_address", EXTRA_CONNECTIONS="connections", EXTRA_CONNECTED_PEERS="connected_peers", EXTRA_ADDRESS="address"
+        const val ACTION_STATUS = "org.iaogpt.edge.STATUS"
+        const val ACTION_DIAL = "org.iaogpt.edge.DIAL"
+        const val EXTRA_ERROR = "error"
+        const val EXTRA_MESSAGE = "message"
+        const val EXTRA_PEER_ID = "peer_id"
+        const val EXTRA_LISTEN_ADDRESS = "listen_address"
+        const val EXTRA_CONNECTIONS = "connections"
+        const val EXTRA_CONNECTED_PEERS = "connected_peers"
+        const val EXTRA_ADDRESS = "address"
         fun start(context: Context) { context.startForegroundService(Intent(context, EdgeNodeService::class.java)) }
         fun stop(context: Context) { context.stopService(Intent(context, EdgeNodeService::class.java)) }
         fun startNetworkOnly(context: Context) = start(context)
