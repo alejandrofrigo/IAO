@@ -76,6 +76,7 @@ def providers():
             and os.environ.get("IAOGPT_CHATGO_A2A_TOKEN", "")):
         local.append({
             "id": "chatgo-a2a",
+            "url": os.environ.get("IAOGPT_CHATGO_A2A_URL", "").strip(),
             "model": "chatgo-agent",
             "transport": "chatgo-a2a",
             "priority": 80,
