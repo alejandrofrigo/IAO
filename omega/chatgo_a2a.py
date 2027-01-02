@@ -162,8 +162,8 @@ def _local_chatgo_credentials() -> tuple[str, str] | None:
         raw = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return None
-    enabled = re.search(r"(?m)^\\s*web_enabled\\s*:\\s*(true|yes|1)\\s*(?:#.*)?$", raw, re.I)
-    token_match = re.search(r"(?m)^\\s*web_token\\s*:\\s*(.*?)\\s*(?:#.*)?$", raw)
+    enabled = re.search(r"(?m)^\s*web_enabled\s*:\s*(true|yes|1)\s*(?:#.*)?$", raw, re.I)
+    token_match = re.search(r"(?m)^\s*web_token\s*:\s*(.*?)\s*(?:#.*)?$", raw)
     if not enabled or not token_match:
         return None
     token = token_match.group(1).strip()
