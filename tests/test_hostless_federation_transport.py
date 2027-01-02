@@ -45,3 +45,56 @@ def test_duplicate_delivery_uses_atomic_persistent_claim():
     assert 'objectStore(SEEN).add({ id, peerId, receivedAt: Date.now() })' in source
     assert "tx.oncomplete = () => resolve(!duplicate)" in source
     assert "const claimed = await this.claimSeen(msg.body.id, peerId)" in source
+
+
+def test_browser_federation_uses_multi_relay_encrypted_global_signaling():
+    source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    assert 'const EVENT_KIND = 20000' in source
+    assert 'import("./nostr-tools.bundle.js")' in source
+    assert 'import("https://esm.sh/jsr/@nostr/tools@2.27.0/pool")' in source
+    assert 'this.tools.nip44.v2.encrypt' in source
+    assert 'this.tools.nip44.v2.decrypt' in source
+    assert 'await this.verifyConsent(body.consentRecord, body.peerId, body.publicKey)' in source
+    assert 'ANNOUNCEMENT_SCHEMA' in source
+    assert 'this.peersById.set(peer.peerId, peer)' in source
+    assert 'this.pool.publish(this.relays, event)' in source
+    assert "enableReconnect: true" in source
+    assert "this.pool?.close(this.relays)" in source
+
+
+def test_browser_federation_uses_nostr_as_signaling_only_not_message_relay():
+    source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    assert "WebRTC data remains peer-to-peer" in source
+    assert 'this.tools.nip44.v2.encrypt(JSON.stringify(envelope)' in source
+    transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "this.nostrSignaling.send(to, envelope)" in transport
+    assert 'createDataChannel("iaogpt-v1"' in transport
+    assert 'msg.type === "data"' in transport
+
+
+def test_nostr_signaling_rejects_stale_oversized_or_misrouted_events():
+    source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    assert "event.content.length > 512 * 1024" in source
+    assert "Math.abs(Date.now() / 1000 - event.created_at) > 120" in source
+    assert 'tag[0] === "p" && tag[1] === this.pubkey' in source
+    assert 'throw new Error("NOSTR_SIGNAL_TOO_LARGE")' in source
+
+
+def test_nostr_crypto_is_bundled_for_same_origin_delivery():
+    entry = (ROOT / "web" / "nostr-tools-entry.mjs").read_text(encoding="utf-8")
+    pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    service_worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    assert 'from "@nostr/tools/pool"' in entry
+    assert 'from "@nostr/tools/pure"' in entry
+    assert 'from "@nostr/tools/nip44"' in entry
+    assert "outfile=_site/nostr-tools.bundle.js" in pages
+    assert '"./nostr-tools.bundle.js"' in service_worker
+
+
+def test_browser_peer_dialer_uses_locale_independent_order_and_reports_attempts():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "this.peerId < peer.peerId" in source
+    assert "this.peerId < msg.peerId" in source
+    assert "localeCompare(peer.peerId)" not in source
+    assert 'state: "PEER_DIALING"' in source
+    assert 'state: "PEER_OFFER_SENT"' in source

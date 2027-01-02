@@ -17,13 +17,15 @@
   const digest = async bytes => bytesToB64(await crypto.subtle.digest("SHA-256", bytes));
 
   class HostlessFederation {
-    constructor({ signalingUrls = [], roomId, iceServers = [], onMessage = () => {}, onStatus = () => {}, consentRecord = null }) {
+    constructor({ signalingUrls = [], roomId, iceServers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.sipgate.net:3478"] }], onMessage = () => {}, onStatus = () => {}, consentRecord = null, enableNostrDiscovery = true }) {
       if (!Array.isArray(signalingUrls) || signalingUrls.some(url => !/^wss:\/\//.test(url))) throw new Error("INVALID_SIGNALING_URLS");
       if (signalingUrls.length && (!roomId || typeof roomId !== "string")) throw new Error("ROOM_ID_REQUIRED");
       if (!Array.isArray(iceServers)) throw new Error("INVALID_ICE_SERVERS");
       this.urls = [...new Set(signalingUrls)];
       this.iceServers = iceServers;
-      this.room = roomId;
+      this.room = roomId || "iaogpt-global-federation-v1";
+      this.enableNostrDiscovery = enableNostrDiscovery === true;
+      this.nostrSignaling = null;
       this.onMessage = onMessage;
       this.onStatus = onStatus;
       this.sockets = [];
@@ -52,8 +54,49 @@
       if (!await this.verifyConsentRecord(this.consentRecord, this.peerId, publicKey)) throw new Error("LOCAL_FEDERATION_CONSENT_INVALID");
       const relayResults = await Promise.allSettled(this.urls.map(url => this.connectRelay(url)));
       const relayCount = this.sockets.filter(s => s.readyState === WebSocket.OPEN).length;
-      this.onStatus({ state: relayCount ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION", peerId: this.peerId, relayCount, relayFailures: relayResults.filter(r => r.status === "rejected").length });
-      return { peerId: this.peerId, relayCount, manualFirstContactAvailable: true };
+      let nostrResult = { relayCount: 0, acceptedRelays: 0 };
+      if (this.enableNostrDiscovery && typeof window.IAOGPTNostrSignaling === "function") {
+        try {
+          this.nostrSignaling = new window.IAOGPTNostrSignaling({
+            room: this.room,
+            onPeer: peer => {
+              const shouldDial = this.autoDiscover && this.peerId < peer.peerId && !this.peers.has(peer.peerId);
+              this.onStatus({ state: "PEER_DISCOVERED", peerId: peer.peerId, source: "nostr-multi-relay", shouldDial });
+              if (shouldDial) {
+                this.onStatus({ state: "PEER_DIALING", peerId: peer.peerId, strategy: "binary-peer-id-order" });
+                this.connectPeer(peer.peerId).catch(error =>
+                  this.onStatus({ state: "PEER_DIAL_FAILED", peerId: peer.peerId, reason: error?.message || String(error) })
+                );
+              }
+            },
+            onSignal: envelope => this.onSignal(JSON.stringify(envelope)).catch(error =>
+              this.onStatus({ state: "NOSTR_SIGNAL_REJECTED", reason: error?.message || String(error) })
+            ),
+            onStatus: event => this.onStatus(event)
+          });
+          nostrResult = await this.nostrSignaling.start(this.identity, this.peerId, this.consentRecord);
+        } catch (error) {
+          this.nostrSignaling?.close();
+          this.nostrSignaling = null;
+          this.onStatus({ state: "NOSTR_DISCOVERY_UNAVAILABLE", reason: error?.message || String(error), manualFirstContactAvailable: true });
+        }
+      }
+      this.onStatus({
+        state: relayCount || nostrResult.acceptedRelays ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION",
+        peerId: this.peerId,
+        relayCount,
+        nostrRelayCount: nostrResult.relayCount,
+        nostrAcceptedRelays: nostrResult.acceptedRelays,
+        relayFailures: relayResults.filter(r => r.status === "rejected").length
+      });
+      return {
+        peerId: this.peerId,
+        relayCount,
+        nostrRelayCount: nostrResult.relayCount,
+        nostrAcceptedRelays: nostrResult.acceptedRelays,
+        globalDiscoveryActive: nostrResult.acceptedRelays > 0,
+        manualFirstContactAvailable: true
+      };
     }
 
     openDb() {
@@ -128,12 +171,14 @@
       socket.send(JSON.stringify({ type: "join", room: this.room, peerId: this.peerId, protocol: "iaogpt-federation-v1" }));
     }
 
-    broadcastSignal(to, payload) {
-      const envelope = JSON.stringify({ type: "signal", signalId: crypto.randomUUID(), room: this.room, from: this.peerId, to, payload });
+    async broadcastSignal(to, payload) {
+      const envelope = { type: "signal", signalId: crypto.randomUUID(), room: this.room, from: this.peerId, to, payload };
       let sent = 0;
+      const serialized = JSON.stringify(envelope);
       for (const socket of this.sockets) if (socket.readyState === WebSocket.OPEN) {
-        socket.send(envelope); sent++;
+        socket.send(serialized); sent++;
       }
+      if (this.nostrSignaling && await this.nostrSignaling.send(to, envelope)) sent++;
       if (!sent) throw new Error("NO_SIGNALING_RELAY_AVAILABLE");
     }
 
@@ -143,7 +188,8 @@
       if (msg.type === "peer_join") {
         if (msg.room !== this.room || typeof msg.peerId !== "string" || msg.peerId === this.peerId) return;
         // Deterministic dialer prevents both peers racing to create offers.
-        if (this.autoDiscover && this.peerId.localeCompare(msg.peerId) < 0 && !this.peers.has(msg.peerId)) {
+        if (this.autoDiscover && this.peerId < msg.peerId && !this.peers.has(msg.peerId)) {
+          this.onStatus({ state: "PEER_DIALING", peerId: msg.peerId, strategy: "binary-peer-id-order" });
           this.connectPeer(msg.peerId).catch(error => this.onStatus({ state: "PEER_DIAL_FAILED", peerId: msg.peerId, reason: error.message }));
         }
         return;
@@ -165,7 +211,7 @@
         await pc.setRemoteDescription(payload.description);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        this.broadcastSignal(from, { kind: "answer", description: pc.localDescription });
+        await this.broadcastSignal(from, { kind: "answer", description: pc.localDescription });
         await this.flushIce(from);
       } else if (payload.kind === "answer" && pc.signalingState === "have-local-offer") {
         await pc.setRemoteDescription(payload.description);
@@ -186,7 +232,7 @@
       const pc = new RTCPeerConnection({ iceServers: this.iceServers });
       this.peers.set(peerId, pc);
       pc.onicecandidate = event => {
-        if (event.candidate && this.sockets.some(socket => socket.readyState === WebSocket.OPEN)) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate });
+        if (event.candidate && (this.sockets.some(socket => socket.readyState === WebSocket.OPEN) || this.nostrSignaling?.hasPeer(peerId))) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate }).catch(error => this.onStatus({ state: "SIGNAL_SEND_FAILED", peerId, reason: error?.message || String(error) }));
       };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "closed" || pc.connectionState === "failed") {
@@ -236,9 +282,18 @@
       if (!peerId || peerId === this.peerId) throw new Error("INVALID_REMOTE_PEER");
       if (this.peers.has(peerId)) return;
       const pc = this.createPeer(peerId, true);
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      this.broadcastSignal(peerId, { kind: "offer", description: pc.localDescription });
+      this.onStatus({ state: "PEER_CONNECTION_CREATED", peerId });
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await this.broadcastSignal(peerId, { kind: "offer", description: pc.localDescription });
+        this.onStatus({ state: "PEER_OFFER_SENT", peerId });
+      } catch (error) {
+        pc.close();
+        this.peers.delete(peerId);
+        this.pendingIce.delete(peerId);
+        throw error;
+      }
     }
 
     async createPeerCard() {
@@ -496,6 +551,8 @@
       for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
       this.reconnectTimers.clear();
       for (const socket of this.sockets) socket.close();
+      this.nostrSignaling?.close();
+      this.nostrSignaling = null;
       for (const pc of this.peers.values()) pc.close();
       if (this.db) { this.db.close(); this.db = null; }
       this.onStatus({ state: "STOPPED" });
