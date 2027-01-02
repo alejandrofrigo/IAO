@@ -1382,6 +1382,7 @@ async fn run_swarm(
     let mut auto_authenticated: HashSet<PeerId> = HashSet::new();
     let mut authenticated_sessions: HashMap<PeerId, (String, String, String)> = HashMap::new();
     let mut transport_paths: HashMap<PeerId, String> = HashMap::new();
+    let mut relay_reservation_candidates: HashSet<PeerId> = HashSet::new();
     let mut provider_queries: HashMap<
         kad::QueryId,
         (mpsc::SyncSender<Result<Vec<String>, ()>>, Vec<PeerId>),
@@ -1798,6 +1799,26 @@ async fn run_swarm(
                         if let Some((reply, _)) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
+                        // Discover relay servers from authenticated Identify protocol
+                        // capabilities. Reserve from a bounded set of independent,
+                        // publicly reachable peers; never rely on a fixed relay host.
+                        let offers_relay = info.protocols.iter().any(|protocol| {
+                            protocol.as_ref() == "/libp2p/circuit/relay/0.2.0/hop"
+                        });
+                        if offers_relay
+                            && !relay_reservation_candidates.contains(&peer_id)
+                            && relay_reservation_candidates.len() < 3
+                        {
+                            if let Some(relay_address) = info.listen_addrs.iter().find_map(|advertised| {
+                                authenticated_peer_address(advertised, &peer_id)
+                                    .and_then(|canonical| Multiaddr::from_str(&canonical).ok())
+                                    .filter(crate::nostr_bootstrap::is_public_multiaddr)
+                            }) {
+                                if command_tx.send(HostCommand::EnableRelay(relay_address.to_string())).is_ok() {
+                                    relay_reservation_candidates.insert(peer_id);
+                                }
+                            }
+                        }
                         // Only addresses advertised on an authenticated Identify
                         // stream are eligible for durable discovery persistence.
                         for advertised in info.listen_addrs {
