@@ -116,10 +116,28 @@ class ChatGoA2AClient:
         if not isinstance(prompt, str):
             raise ValueError("CHATGO_A2A_PROMPT_REQUIRED")
         response = await asyncio.to_thread(self.send_message, prompt)
+        text_parts: list[str] = []
+
+        def collect_text(value: Any) -> None:
+            if isinstance(value, dict):
+                text = value.get("text")
+                if isinstance(text, str) and text:
+                    text_parts.append(text)
+                for key in ("parts", "message", "messages", "artifacts", "task", "result"):
+                    if key in value:
+                        collect_text(value[key])
+            elif isinstance(value, list):
+                for item in value:
+                    collect_text(item)
+
+        collect_text(response)
+        content = "\\n".join(dict.fromkeys(text_parts))[:24_000]
+        if not content:
+            raise ChatGoA2AError("CHATGO_A2A_TEXT_RESPONSE_MISSING")
         return {
-            "provider": "chatgo-a2a",
-            "response": response,
-            "completed_at": int(time.time()),
+            "content": content,
+            "model": "ChatGo A2A",
+            "usage": {},
         }
 
 
