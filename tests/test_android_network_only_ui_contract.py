@@ -3,6 +3,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTIVITY = (ROOT / "mobile/android/app/src/main/java/org/iaogpt/edge/MainActivity.kt").read_text(encoding="utf-8")
+SERVICE = (ROOT / "mobile/android/app/src/main/java/org/iaogpt/edge/EdgeNodeService.kt").read_text(encoding="utf-8")
+TRANSPORT = (ROOT / "mobile/android/app/src/main/java/org/iaogpt/edge/RustEdgeP2PTransport.kt").read_text(encoding="utf-8")
 
 
 class AndroidNetworkOnlyUiContractTests(unittest.TestCase):
@@ -22,6 +24,14 @@ class AndroidNetworkOnlyUiContractTests(unittest.TestCase):
         self.assertIn("publisherKey.visibility = if (enabled) View.VISIBLE else View.GONE", ACTIVITY)
         self.assertIn("enable.isEnabled = enabled", ACTIVITY)
         self.assertIn("publisherKey.text.clear()", ACTIVITY)
+
+    def test_first_peer_join_uses_native_kademlia_bootstrap_and_persists_hint(self):
+        connect_flow = ACTIVITY.split("val connectPeer = Button(this)", 1)[1].split("val inspectNode", 1)[0]
+        self.assertIn("EdgeNodeService.bootstrap(this@MainActivity, address)", connect_flow)
+        self.assertNotIn("EdgeNodeService.dial(this@MainActivity, address)", connect_flow)
+        self.assertIn("ACTION_BOOTSTRAP", SERVICE)
+        self.assertIn("transport.bootstrapPeer(address)", SERVICE)
+        self.assertIn("node.bootstrapPeer(address)", TRANSPORT)
 
     def test_storage_opt_in_is_not_implicitly_enabled_by_network_consent(self):
         network_flow = ACTIVITY.split('val acceptNetwork = Button(this)', 1)[1].split('val connectPeer = Button(this)', 1)[0]

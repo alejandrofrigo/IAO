@@ -24,6 +24,15 @@ class EdgeNodeService : Service() {
         publish(this, EdgeNodeService.EXTRA_MESSAGE, "Swarm libp2p iniciado; esperando conexión autenticada.")
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (::transport.isInitialized && intent?.action == EdgeNodeService.ACTION_BOOTSTRAP) {
+            try {
+                val address = intent.getStringExtra(EdgeNodeService.EXTRA_ADDRESS) ?: error("P2P_BOOTSTRAP_ADDRESS_REQUIRED")
+                transport.bootstrapPeer(address)
+                publish(this, EdgeNodeService.EXTRA_MESSAGE, "Bootstrap DHT iniciado; dirección pública guardada localmente y se intentará unir la tabla Kademlia.")
+            } catch (e: Exception) {
+                publish(this, EdgeNodeService.EXTRA_ERROR, e.message ?: "P2P_BOOTSTRAP_FAILED")
+            }
+        }
         if (::transport.isInitialized && intent?.action == EdgeNodeService.ACTION_DIAL) {
             try { transport.dial(intent.getStringExtra(EdgeNodeService.EXTRA_ADDRESS) ?: error("P2P_ADDRESS_REQUIRED")); publish(this, EdgeNodeService.EXTRA_MESSAGE, "Dial iniciado; esperando autenticación Noise/Ed25519.") }
             catch (e: Exception) { publish(this, EdgeNodeService.EXTRA_ERROR, e.message ?: "P2P_DIAL_FAILED") }
@@ -38,6 +47,7 @@ class EdgeNodeService : Service() {
     companion object {
         const val ACTION_STATUS = "org.iaogpt.edge.STATUS"
         const val ACTION_DIAL = "org.iaogpt.edge.DIAL"
+        const val ACTION_BOOTSTRAP = "org.iaogpt.edge.BOOTSTRAP"
         const val EXTRA_ERROR = "error"
         const val EXTRA_MESSAGE = "message"
         const val EXTRA_PEER_ID = "peer_id"
@@ -50,6 +60,7 @@ class EdgeNodeService : Service() {
         fun startNetworkOnly(context: Context) = start(context)
         fun requestStatus(context: Context) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_STATUS)) }
         fun dial(context: Context, address: String) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(EdgeNodeService.ACTION_DIAL).putExtra(EdgeNodeService.EXTRA_ADDRESS,address)) }
+        fun bootstrap(context: Context, address: String) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_BOOTSTRAP).putExtra(EXTRA_ADDRESS,address)) }
         private fun publish(c: Context, key: String, value: String) { c.sendBroadcast(Intent(ACTION_STATUS).setPackage(c.packageName).putExtra(key,value)) }
         private fun publish(c: Context, key: String, value: Int) { c.sendBroadcast(Intent(ACTION_STATUS).setPackage(c.packageName).putExtra(key,value)) }
         private fun publishPeers(c: Context, peers: List<String>) { c.sendBroadcast(Intent(ACTION_STATUS).setPackage(c.packageName).putStringArrayListExtra(EdgeNodeService.EXTRA_CONNECTED_PEERS, ArrayList(peers))) }
