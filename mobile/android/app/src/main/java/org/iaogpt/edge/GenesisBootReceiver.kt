@@ -18,6 +18,9 @@ class GenesisBootReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_MY_PACKAGE_REPLACED) return
 
+        val identity = EdgeIdentityStore(context.applicationContext)
+        EdgeParticipationController.renewNetworkConsentIfNeeded(context.applicationContext, identity)
+
         val consent = context.getSharedPreferences(
             "iaogpt-owner-consent-v1",
             Context.MODE_PRIVATE
