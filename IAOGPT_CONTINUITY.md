@@ -2269,3 +2269,32 @@ Fetch the current PR #488 head and exact changed file contents (verify branch/he
 
 - PR #491 description was updated after the current-head CI results were verified. It now records all six successful workflow runs, the Android artifact ID and SHA-256, and the explicit evidence boundary (emulator qualification is not physical-phone accreditation or global federation proof).
 - PR #491 remains draft and unmerged; base is PR #489's branch. No change was made to `main`.
+
+
+## Automation execution — 2027-01-02T14:50Z
+
+### Live GitHub reconciliation
+- Current main SHA confirmed from the base SHA of open PR #493: `f14614deecb97b62423a7f2be5423510bda4e803`. PR #493 is open, non-draft, and not merged; its base is main at this SHA.
+- PR #493 head: `8550ce1048d3e2828acb90d8382bc6d5d7fb2906`. Its Android workflow, native P2P/Tor workflow, shared Rust edge core, quality gate, IAO CI, container qualification and peer package workflows completed successfully. The Android job built/assembled and launched an Android 15 emulator APK and uploaded a debug APK; this is emulator qualification only, not physical-device activation. Android remains secondary to Genesis Mesh P2P work.
+- Persistent onion deployment workflow #53307450392 passed controller/Compose topology validation, but OCI build and deployment jobs were SKIPPED. No persistent host or onion service was deployed by this run.
+- Native P2P/Tor workflow #53307450516 passed Rust formatting, edge-core tests, Linux daemon compilation/package, Tor configuration tests and Python P2P tests. Artifact `iaogpt-node-linux-x86_64` ID 18469722641, 4,823,823 bytes, SHA-256 `1065f827a088540d95b42ad68a1f6cd47d8afec9cd75292051c24b772a1859bc`. This is a build artifact, not a running persistent node.
+- Shared Rust edge-core workflow #53307450370 passed durable DHT expiry/bounds/corruption/crash-recovery tests, two independent local libp2p Swarms, signed shard receipt, peer restart and origin-loss recovery tests, FFI checks, release build, standalone daemon build, DHT server/Circuit Relay v2 role tests and Windows portability. These are automated CI/local-testnet qualifications, not externally operated peer persistence or global recovery.
+
+### Mainline address-index PR #488
+- PR #488 remains draft/open, stacked on #457 (base SHA `24848d587d4da87868646f7e34d157a2114b22a8`), not directly on main. Head was `9aacf305761096a0dd25ad6c734ee42f311d7046` before this run.
+- Inspected exact failure logs from run #53021901108: native Iroh/Mainline sidecar failed only at `cargo fmt --check` because `use udp_addr_index::Server;` was ordered before the `tokio::io` import.
+- Applied a minimal formatting-only correction on the existing PR branch: moved `use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};` before `use udp_addr_index::Server;`. No runtime logic changed. Commit: `59a2920b04a11b715465e9c037f1e67fd4f49469`.
+- Fetched the exact file back and verified blob SHA `54202cbd6535c38dbbd51d20a50c6d17238a2303` and corrected import order. No workflow run had yet appeared for the new commit at checkpoint time; do not claim the format fix or other PR checks passed until exact-head CI runs.
+- The prior mobile Chromium failure on the same PR lineage was a real consent-state failure: identity existed but `basic-consent` and `invitation-state` were null after New Chat. Do not bypass or weaken consent to satisfy this test. This is separate from the rustfmt correction.
+
+### Upstream research — primary documentation
+- libp2p DCUtR documentation (current page checked 2027-01-02): https://libp2p.io/docs/dcutr — Stage 3A recommendation; uses a relayed connection to synchronize hole punching and does not require a centralized signaling server. Decision: preserve DCUtR as a direct-upgrade path; relay is a replaceable rendezvous/transport fallback, never membership authority.
+- libp2p WebRTC Direct spec, active Candidate Recommendation r2 dated 2026-06-20: https://github.com/libp2p/specs/blob/master/webrtc/webrtc-direct.md. Distinct from browser-to-browser WebRTC, which uses relayed signaling; do not conflate transport evidence.
+- IPFS Kademlia DHT spec: https://specs.ipfs.tech/routing/kad-dht/ and DHT guide https://docs.ipfs.tech/concepts/dht/ — peer records, provider records and IPNS records have different semantics. Decision: IAOGPT must keep signed identity/address records separate from content-provider advertisements and membership.
+- Tor introduction and rendezvous protocols: https://spec.torproject.org/rend-spec/introduction-protocol.html and https://spec.torproject.org/rend-spec/rendezvous-protocol.html — onion service connection uses introduction and rendezvous circuits; Tor is an optional transport path, not an IAOGPT membership directory or authority.
+- libp2p WebRTC guide: https://libp2p.io/docs/webrtc — browser-to-browser WebRTC and WebRTC Direct are different transport modes; keep evidence labels exact.
+
+### Evidence boundaries and next action
+- Build and local tests now cover useful protocol behaviors, but no persistent Linux host is configured; deployment workflow skipped OCI/deploy steps. No external onion endpoint or independently operated Mainline index is confirmed.
+- Public discovery is still dependent on configured first-contact routes; do not invent bootstrap addresses. DHT server/index functionality must be validated on exact PR head and later with operator-authorized public reachability.
+- Next: inspect exact-head CI for commit `59a2920...` on PR #488; fix only confirmed additional defects. Resolve the independent mobile consent-state failure without weakening authorization. Then test Mainline multi-node discovery with multiple operator-supplied endpoints, signed endpoint records and expiry, followed by an authorized persistent Linux host qualification.
