@@ -1729,7 +1729,15 @@ async fn run_swarm(
                                     &nonce,
                                 )
                             {
-                                auto_authenticated.insert(peer);
+                                if auto_authenticated.insert(peer) {
+                                    if let Ok(mut peers) = connected_peer_ids.lock() {
+                                        let peer_text = peer.to_string();
+                                        if !peers.contains(&peer_text) {
+                                            peers.push(peer_text);
+                                        }
+                                    }
+                                    active_connections.fetch_add(1, Ordering::SeqCst);
+                                }
                                 authenticated_sessions.insert(
                                     peer,
                                     (expected_network_id.clone(), nonce.clone()),
@@ -1827,11 +1835,6 @@ async fn run_swarm(
                                 pending_auto_auth.insert(request_id, (peer_id, network_id, nonce));
                             }
                         }
-                        if let Ok(mut peers) = connected_peer_ids.lock() {
-                            let peer = peer_id.to_string();
-                            if !peers.contains(&peer) { peers.push(peer); }
-                        }
-                        active_connections.fetch_add(1, Ordering::SeqCst);
                         // A newly authenticated peer may be the first reachable
                         // DHT seed. Bootstrap opportunistically; no fixed server
                         // or rendezvous endpoint is required.
@@ -1858,7 +1861,13 @@ async fn run_swarm(
                             // transport session. A reconnect must perform a
                             // fresh nonce-bound handshake before being counted
                             // as an authenticated IAOGPT peer again.
-                            auto_authenticated.remove(&peer_id);
+                            if auto_authenticated.remove(&peer_id) {
+                                let _ = active_connections.try_update(
+                                    Ordering::SeqCst,
+                                    Ordering::SeqCst,
+                                    |count| Some(count.saturating_sub(1)),
+                                );
+                            }
                             authenticated_sessions.remove(&peer_id);
                             transport_paths.remove(&peer_id);
                             pending_auto_auth.retain(|_, (pending_peer, _, _)| pending_peer != &peer_id);
@@ -1866,11 +1875,6 @@ async fn run_swarm(
                                 peers.retain(|peer| peer != &peer_id.to_string());
                             }
                         }
-                        let _ = active_connections.try_update(
-                            Ordering::SeqCst,
-                            Ordering::SeqCst,
-                            |count| Some(count.saturating_sub(1)),
-                        );
                     }
                     _ => {}
                 }
