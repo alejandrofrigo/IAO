@@ -70,6 +70,21 @@ def providers():
         and isinstance(p.get("model"), str)
         and p["model"].strip()
     ]
+    # ChatGo is an A2A application agent, not a libp2p peer. Register it
+    # only when its owner explicitly configured both endpoint and bearer token.
+    try:
+        from omega.chatgo_a2a import client_from_environment
+        chatgo_client = client_from_environment()
+    except (ValueError, OSError):
+        chatgo_client = None
+    if chatgo_client is not None:
+        local.append({
+            "id": "chatgo-a2a",
+            "url": chatgo_client.base_url,
+            "model": "chatgo-agent",
+            "transport": "chatgo-a2a",
+            "priority": 80,
+        })
     try:
         from omega.federation_llm import providers as federated_providers
         local.extend(federated_providers())
@@ -148,6 +163,43 @@ def _record_federated_successes(results, messages=None):
 
 
 def _request(provider, messages, timeout):
+    if provider.get("transport") == "chatgo-a2a":
+        from omega.chatgo_a2a import client_from_environment
+        client = client_from_environment()
+        if client is None:
+            raise RuntimeError("CHATGO_A2A_NOT_CONFIGURED")
+        card = client.discover()
+        transcript = []
+        for item in messages[-12:]:
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role", "user"))[:24].upper()
+            content = item.get("content", "")
+            if isinstance(content, str) and content:
+                transcript.append(f"{role}: {content}")
+        prompt = "\n\n".join(transcript)
+        if not prompt or len(prompt) > 32_000:
+            raise ValueError("CHATGO_A2A_PROMPT_INVALID")
+        response = client.send_message(prompt)
+        text_parts = []
+
+        def collect_chatgo_text(value):
+            if isinstance(value, dict):
+                text = value.get("text")
+                if isinstance(text, str) and text:
+                    text_parts.append(text)
+                for key in ("parts", "message", "messages", "artifacts", "task", "result"):
+                    if key in value:
+                        collect_chatgo_text(value[key])
+            elif isinstance(value, list):
+                for entry in value:
+                    collect_chatgo_text(entry)
+
+        collect_chatgo_text(response)
+        answer = "\n".join(dict.fromkeys(text_parts)).strip()
+        if not answer:
+            raise RuntimeError("CHATGO_A2A_TEXT_RESPONSE_MISSING")
+        return answer[:24_000], str(card.get("name", "ChatGo A2A"))[:120]
     if provider.get("transport") == "federation-pinned-https":
         from omega.federation_llm import request as federated_request
         return federated_request(provider, messages, timeout)

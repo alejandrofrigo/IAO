@@ -11,10 +11,12 @@ use std::{
 };
 
 use crate::{
-    dht_record_store::DurableRecordStore,
     protocol::{EdgeCodec, EDGE_FEDERATION_PROTOCOL},
     shard_store::ShardStore,
 };
+#[cfg(feature = "server-node")]
+use crate::dht_record_store::DurableRecordStore;
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use futures::StreamExt;
 use libp2p::{
     autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
@@ -22,8 +24,16 @@ use libp2p::{
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
 use std::path::PathBuf;
+use sha3::Digest;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc as tokio_mpsc;
 use zeroize::{Zeroize, Zeroizing};
+
+#[cfg(feature = "server-node")]
+type EdgeDhtStore = DurableRecordStore;
+#[cfg(not(feature = "server-node"))]
+type EdgeDhtStore = kad::store::MemoryStore;
 
 #[derive(NetworkBehaviour)]
 struct EdgeBehaviour {
@@ -31,7 +41,7 @@ struct EdgeBehaviour {
     mdns: mdns::tokio::Behaviour,
     ping: ping::Behaviour,
     edge: request_response::Behaviour<EdgeCodec>,
-    dht: kad::Behaviour<DurableRecordStore>,
+    dht: kad::Behaviour<EdgeDhtStore>,
     relay_client: relay::client::Behaviour,
     // Only the standalone server-node binary offers Circuit Relay v2 service.
     // Android remains a relay client and never exposes the phone as a relay.
@@ -41,7 +51,7 @@ struct EdgeBehaviour {
     dcutr: dcutr::Behaviour,
 }
 
-enum HostCommand {
+pub(super) enum HostCommand {
     Dial(String),
     Bootstrap(String),
     EnableRelay(String),
@@ -115,6 +125,7 @@ pub struct EdgeNode {
     identity_seed: Zeroizing<Vec<u8>>,
     storage: Arc<Mutex<Option<StorageConfig>>>,
     peer_cache_path: Mutex<Option<PathBuf>>,
+    signed_connection_evidence: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Clone)]
@@ -140,6 +151,7 @@ impl EdgeNode {
             identity_seed: Zeroizing::new(identity_seed),
             storage: Arc::new(Mutex::new(None)),
             peer_cache_path: Mutex::new(None),
+            signed_connection_evidence: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
@@ -184,35 +196,46 @@ impl EdgeNode {
             .lock()
             .map_err(|_| EdgeNodeError::StartFailed)?
             .clone();
-        let mut dht_identity_seed = self.identity_seed.to_vec();
-        let dht_peer_id = identity::Keypair::ed25519_from_bytes(&mut dht_identity_seed)
-            .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?
-            .public()
-            .to_peer_id();
-        dht_identity_seed.zeroize();
-        let dht_store_path = peer_cache_path
-            .as_ref()
-            .map(|path| path.with_extension("kad-record-store.json"))
-            .or_else(|| std::env::var_os("IAO_DHT_STORE_PATH").map(PathBuf::from))
-            .unwrap_or_else(|| {
-                std::env::current_dir()
-                    .unwrap_or_else(|_| PathBuf::from("/"))
-                    .join(format!(".state/iaogpt-kad-{dht_peer_id}.json"))
-            });
-        if !dht_store_path.is_absolute() {
-            return Err(EdgeNodeError::StoragePolicyRejected);
-        }
+        // Mobile Genesis Solo keeps DHT records in memory: network-only consent
+        // does not authorize a persistent DHT database or peer-address cache.
+        // Independently operated server nodes may opt into durable DHT storage.
+        #[cfg(feature = "server-node")]
+        let dht_store_path = {
+            let mut dht_identity_seed = self.identity_seed.to_vec();
+            let dht_peer_id = identity::Keypair::ed25519_from_bytes(&mut dht_identity_seed)
+                .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?
+                .public()
+                .to_peer_id();
+            dht_identity_seed.zeroize();
+            let path = peer_cache_path
+                .as_ref()
+                .map(|path| path.with_extension("kad-record-store.json"))
+                .or_else(|| std::env::var_os("IAO_DHT_STORE_PATH").map(PathBuf::from))
+                .unwrap_or_else(|| {
+                    std::env::current_dir()
+                        .unwrap_or_else(|_| PathBuf::from("/"))
+                        .join(format!(".state/iaogpt-kad-{dht_peer_id}.json"))
+                });
+            if !path.is_absolute() {
+                return Err(EdgeNodeError::StoragePolicyRejected);
+            }
+            path
+        };
+        #[cfg(not(feature = "server-node"))]
+        let dht_store_path = PathBuf::new();
 
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
 
         let thread_command_tx = command_tx.clone();
+        let stop_command_tx = thread_command_tx.clone();
         let active_connections = Arc::clone(&state.active_connections);
         let thread_active_connections = Arc::clone(&active_connections);
         let connected_peer_ids = Arc::clone(&state.connected_peer_ids);
         let thread_connected_peer_ids = Arc::clone(&connected_peer_ids);
         let identity_seed = Zeroizing::new(self.identity_seed.to_vec());
         let storage = Arc::clone(&self.storage);
+        let signed_connection_evidence = Arc::clone(&self.signed_connection_evidence);
         let join = thread::Builder::new()
             .name("iaogpt-libp2p-swarm".into())
             .spawn(move || {
@@ -229,11 +252,13 @@ impl EdgeNode {
 
                 runtime.block_on(run_swarm(
                     command_rx,
+                    thread_command_tx.clone(),
                     ready_tx,
                     identity_seed,
                     thread_active_connections,
                     thread_connected_peer_ids,
                     storage,
+                    signed_connection_evidence,
                     cached_bootstrap,
                     peer_cache_path,
                     dht_store_path,
@@ -244,12 +269,12 @@ impl EdgeNode {
         let (peer_id, listen_address) = match ready_rx.recv_timeout(Duration::from_secs(15)) {
             Ok(Ok(value)) => value,
             Ok(Err(())) => {
-                let _ = thread_command_tx.send(HostCommand::Stop);
+                let _ = stop_command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartFailed);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = thread_command_tx.send(HostCommand::Stop);
+                let _ = stop_command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartTimeout);
             }
@@ -396,6 +421,15 @@ impl EdgeNode {
         let tx = state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?;
         tx.send(HostCommand::Dial(multiaddr))
             .map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    /// Drain locally signed connection evidence generated during this process lifetime.
+    /// Records remain memory-only and are never written to disk by this API.
+    pub fn take_signed_connection_evidence(&self) -> Vec<String> {
+        self.signed_connection_evidence
+            .lock()
+            .map(|mut records| std::mem::take(&mut *records))
+            .unwrap_or_default()
     }
 
     /// Perform an authenticated, challenge-bound peer identity exchange.
@@ -665,6 +699,16 @@ fn handle_edge_request(
     identity_seed: &[u8],
     storage: &Arc<Mutex<Option<StorageConfig>>>,
 ) -> serde_json::Value {
+    handle_edge_request_from_peer(request, local_peer, local_peer, identity_seed, storage)
+}
+
+fn handle_edge_request_from_peer(
+    request: serde_json::Value,
+    remote_peer: &PeerId,
+    local_peer: &PeerId,
+    identity_seed: &[u8],
+    storage: &Arc<Mutex<Option<StorageConfig>>>,
+) -> serde_json::Value {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
     use sha2::{Digest, Sha256};
@@ -713,6 +757,22 @@ fn handle_edge_request(
                 serde_json::json!({"type":"edge.peer.identity","descriptor":descriptor,"network_id":network_id})
             }
             Err(_) => serde_json::json!({"type":"error","code":"PEER_IDENTITY_DESCRIPTOR_FAILED"}),
+        };
+    }
+    if request.get("type").and_then(|value| value.as_str()) == Some("edge.peer.evidence") {
+        if request.as_object().map(|fields| fields.len()) != Some(2) {
+            return serde_json::json!({"type":"error","code":"PEER_EVIDENCE_SCHEMA_INVALID"});
+        }
+        let Some(serialized) = request.get("evidence").and_then(|value| value.as_str()) else {
+            return serde_json::json!({"type":"error","code":"PEER_EVIDENCE_REQUIRED"});
+        };
+        return match verify_signed_connection_evidence(serialized, remote_peer, local_peer) {
+            Some(digest) => serde_json::json!({
+                "type":"edge.peer.evidence.accepted",
+                "digest":digest,
+                "peer_id":local_peer.to_string()
+            }),
+            None => serde_json::json!({"type":"error","code":"PEER_EVIDENCE_REJECTED"}),
         };
     }
     let Some(config) = storage.lock().ok().and_then(|v| v.clone()) else {
@@ -976,9 +1036,144 @@ fn descriptor_matches_authenticated_peer(
         == Some(authenticated_peer_id)
 }
 
+fn is_valid_onion_v3_hostname(hostname: &str) -> bool {
+    if hostname.len() != 56 {
+        return false;
+    }
+    let alphabet = b"abcdefghijklmnopqrstuvwxyz234567";
+    let mut decoded = Vec::with_capacity(35);
+    let mut accumulator = 0u32;
+    let mut bits = 0u8;
+    for byte in hostname.bytes() {
+        let Some(value) = alphabet.iter().position(|candidate| *candidate == byte) else {
+            return false;
+        };
+        accumulator = (accumulator << 5) | value as u32;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((accumulator >> bits) as u8);
+            accumulator &= (1u32 << bits).saturating_sub(1);
+        }
+    }
+    if decoded.len() != 35 || decoded[34] != 3 {
+        return false;
+    }
+    let mut input = b".onion checksum".to_vec();
+    input.extend_from_slice(&decoded[..32]);
+    input.push(3);
+    let checksum = sha3::Sha3_256::digest(&input);
+    decoded[32..34] == checksum[..2]
+}
+
+fn parse_onion_bootstrap_address(raw: &str) -> Option<(String, u16, PeerId)> {
+    let rest = raw.strip_prefix("/onion3/")?;
+    let (authority, peer_text) = rest.split_once("/p2p/")?;
+    if peer_text.contains('/') {
+        return None;
+    }
+    let (hostname, port_text) = authority.rsplit_once(':')?;
+    if !is_valid_onion_v3_hostname(hostname) {
+        return None;
+    }
+    let port = port_text.parse::<u16>().ok()?;
+    if port == 0 {
+        return None;
+    }
+    Some((
+        hostname.to_owned(),
+        port,
+        PeerId::from_str(peer_text).ok()?,
+    ))
+}
+
+fn configured_onion_peer_address(peer_id: &PeerId) -> Option<String> {
+    let path = std::env::var("IAO_TOR_ONION_HOSTNAME_FILE")
+        .unwrap_or_else(|_| "/etc/iaogpt/onion-hostname".to_owned());
+    let raw = fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    let hostname = trimmed
+        .strip_suffix(".onion")
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase();
+    if !is_valid_onion_v3_hostname(&hostname) {
+        return None;
+    }
+    Some(format!("/onion3/{hostname}:4001/p2p/{peer_id}"))
+}
+
+async fn start_tor_onion_bridge(
+    onion_hostname: String,
+    onion_port: u16,
+) -> Result<(u16, tokio::task::JoinHandle<()>), ()> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|_| ())?;
+    let local_port = listener.local_addr().map_err(|_| ())?.port();
+    let socks_port = std::env::var("IAO_TOR_SOCKS_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .unwrap_or(9050);
+    let task = tokio::spawn(async move {
+        while let Ok((mut local, _)) = listener.accept().await {
+            let hostname = onion_hostname.clone();
+            tokio::spawn(async move {
+                let handshake = tokio::time::timeout(Duration::from_secs(20), async {
+                    let mut socks = TcpStream::connect(("127.0.0.1", socks_port))
+                        .await
+                        .map_err(|_| ())?;
+                    socks.write_all(&[5, 1, 0]).await.map_err(|_| ())?;
+                    let mut greeting = [0u8; 2];
+                    socks.read_exact(&mut greeting).await.map_err(|_| ())?;
+                    if greeting != [5, 0] {
+                        return Err(());
+                    }
+                    let mut request = vec![5, 1, 0, 3, hostname.len() as u8];
+                    request.extend_from_slice(hostname.as_bytes());
+                    request.extend_from_slice(&onion_port.to_be_bytes());
+                    socks.write_all(&request).await.map_err(|_| ())?;
+                    let mut response = [0u8; 4];
+                    socks.read_exact(&mut response).await.map_err(|_| ())?;
+                    if response[0] != 5 || response[1] != 0 || response[2] != 0 {
+                        return Err(());
+                    }
+                    match response[3] {
+                        1 => {
+                            let mut bound = [0u8; 6];
+                            socks.read_exact(&mut bound).await.map_err(|_| ())?;
+                        }
+                        3 => {
+                            let mut length = [0u8; 1];
+                            socks.read_exact(&mut length).await.map_err(|_| ())?;
+                            let mut bound = vec![0u8; length[0] as usize + 2];
+                            socks.read_exact(&mut bound).await.map_err(|_| ())?;
+                        }
+                        4 => {
+                            let mut bound = [0u8; 18];
+                            socks.read_exact(&mut bound).await.map_err(|_| ())?;
+                        }
+                        _ => return Err(()),
+                    }
+                    Ok::<TcpStream, ()>(socks)
+                })
+                .await;
+                let Ok(Ok(mut socks)) = handshake else {
+                    return;
+                };
+                let _ = tokio::io::copy_bidirectional(&mut local, &mut socks).await;
+            });
+        }
+    });
+    Ok((local_port, task))
+}
+
 fn canonical_bootstrap_address(raw: &str) -> Option<String> {
     if raw.len() > 512 || raw.trim() != raw {
         return None;
+    }
+    if let Some((hostname, port, peer)) = parse_onion_bootstrap_address(raw) {
+        return Some(format!("/onion3/{hostname}:{port}/p2p/{peer}"));
     }
     let address = Multiaddr::from_str(raw).ok()?;
     let components = address.iter().collect::<Vec<_>>();
@@ -1004,7 +1199,8 @@ const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
 // Tor SOCKS bridge) but are never useful after process restart.
 fn is_persistable_bootstrap_address(address: &str) -> bool {
     let lower = address.to_ascii_lowercase();
-    !(lower.starts_with("/ip4/0.")
+    !(lower.starts_with("/onion3/")
+        || lower.starts_with("/ip4/0.")
         || lower.starts_with("/ip4/10.")
         || lower.starts_with("/ip4/127.")
         || lower.starts_with("/ip4/169.254.")
@@ -1171,9 +1367,15 @@ fn build_swarm(
     let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
     seed.zeroize();
     let local_peer_id = keypair.public().to_peer_id();
-    // Open durable storage before entering the infallible behaviour factory.
-    // Startup fails closed if the local DHT snapshot cannot be loaded.
+    #[cfg(not(feature = "server-node"))]
+    let _ = &dht_store_path;
+    // Server nodes persist their own DHT records. Mobile Genesis Solo uses
+    // libp2p's bounded in-memory store so network-only consent never creates
+    // a durable DHT database on the phone.
+    #[cfg(feature = "server-node")]
     let record_store = DurableRecordStore::open(&dht_store_path, local_peer_id).map_err(|_| ())?;
+    #[cfg(not(feature = "server-node"))]
+    let record_store = kad::store::MemoryStore::new(local_peer_id);
     let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(
@@ -1190,9 +1392,9 @@ fn build_swarm(
             // Use an IAOGPT-specific Kademlia protocol. The libp2p default
             // is the public IPFS DHT protocol; joining it would mix unrelated
             // routing/provider records with this application's federation.
-            // Kademlia records and provider leases are persisted in a bounded,
-            // crash-safe store owned by this node. Content itself remains in the
-            // consent-gated ShardStore; provider records are pointers, not content.
+            // Server-node Kademlia records use a bounded crash-safe store. Mobile
+            // nodes use memory-only Kademlia; content remains in the separately
+            // consent-gated ShardStore and is never enabled by network consent.
             // No central database or rendezvous service is required.
             const DHT_RECORD_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
             const DHT_REPLICATION_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
@@ -1246,13 +1448,159 @@ fn build_swarm(
     Ok(swarm)
 }
 
+fn append_signed_connection_evidence(
+    identity_seed: &[u8],
+    evidence: &Arc<Mutex<Vec<String>>>,
+    local_peer_id: &str,
+    remote_peer_id: &str,
+    network_id: &str,
+    nonce: &str,
+    transport: &str,
+    event_type: &str,
+    remote_descriptor: Option<&str>,
+) -> Option<String> {
+    let seed = <[u8; 32]>::try_from(identity_seed).ok()?;
+    let signing_key = SigningKey::from_bytes(&seed);
+    let public_key = signing_key.verifying_key().to_bytes();
+    let issued_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let local_descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
+        identity_seed.to_vec(),
+        network_id.to_owned(),
+        "1.0".to_owned(),
+        issued_at,
+        issued_at + 300,
+        nonce.to_owned(),
+        true,
+        false,
+        0,
+    ).ok()?;
+    let body = serde_json::json!({
+        "schema": "IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1",
+        "event": event_type,
+        "local_peer_id": local_peer_id,
+        "remote_peer_id": remote_peer_id,
+        "network_id": network_id,
+        "challenge_nonce": nonce,
+        "transport": transport,
+        "local_signed_descriptor": local_descriptor,
+        "remote_signed_descriptor": remote_descriptor,
+        "local_attestation_only": true,
+        "issued_at": issued_at,
+        "public_key": public_key.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    });
+    let canonical = serde_json::to_vec(&body).ok()?;
+    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\0".to_vec();
+    message.extend_from_slice(&canonical);
+    let signature = signing_key.sign(&message);
+    let mut record = body;
+    record["signature"] = serde_json::Value::String(
+        signature.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect(),
+    );
+    let serialized = serde_json::to_string(&record).ok()?;
+    if let Ok(mut records) = evidence.lock() {
+        if records.len() < 256 {
+            records.push(serialized.clone());
+        }
+    }
+    Some(serialized)
+}
+
+fn decode_evidence_hex(value: &str, expected_bytes: usize) -> Option<Vec<u8>> {
+    if value.len() != expected_bytes * 2 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    value.as_bytes().chunks_exact(2).map(|pair| {
+        let text = std::str::from_utf8(pair).ok()?;
+        u8::from_str_radix(text, 16).ok()
+    }).collect()
+}
+
+/// Verify the sender's attestation and both nonce-bound peer descriptors.
+/// Evidence is accepted only on the already Noise-authenticated connection.
+fn verify_signed_connection_evidence(
+    serialized: &str,
+    sender_peer: &PeerId,
+    receiver_peer: &PeerId,
+) -> Option<String> {
+    use sha2::{Digest, Sha256};
+
+    if serialized.len() > 32 * 1024 {
+        return None;
+    }
+    let record: serde_json::Value = serde_json::from_str(serialized).ok()?;
+    let object = record.as_object()?;
+    let sender_peer_id = sender_peer.to_string();
+    let receiver_peer_id = receiver_peer.to_string();
+    if object.len() != 13
+        || record.get("schema").and_then(|value| value.as_str())
+            != Some("IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1")
+        || record.get("local_attestation_only").and_then(|value| value.as_bool()) != Some(true)
+        || record.get("local_peer_id").and_then(|value| value.as_str()) != Some(sender_peer_id.as_str())
+        || record.get("remote_peer_id").and_then(|value| value.as_str()) != Some(receiver_peer_id.as_str())
+    {
+        return None;
+    }
+    let network_id = record.get("network_id")?.as_str()?;
+    let nonce = record.get("challenge_nonce")?.as_str()?;
+    if !is_supported_mesh_network(network_id) || !is_lower_hex_string(nonce, 64) {
+        return None;
+    }
+    let issued_at = record.get("issued_at")?.as_i64()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    if issued_at > now + 60 || now - issued_at > 300 {
+        return None;
+    }
+    let local_descriptor = record.get("local_signed_descriptor")?.as_str()?;
+    let remote_descriptor = record.get("remote_signed_descriptor")?.as_str()?;
+    if !descriptor_matches_authenticated_peer(local_descriptor, &sender_peer.to_string())
+        || !descriptor_matches_authenticated_peer(remote_descriptor, &receiver_peer.to_string())
+        || !crate::self_certifying::verify_self_signed_peer_descriptor(
+            local_descriptor.to_owned(), network_id.to_owned(), nonce.to_owned(), now,
+        )
+        || !crate::self_certifying::verify_self_signed_peer_descriptor(
+            remote_descriptor.to_owned(), network_id.to_owned(), nonce.to_owned(), now,
+        )
+    {
+        return None;
+    }
+    let local_descriptor_json: serde_json::Value =
+        serde_json::from_str(local_descriptor).ok()?;
+    let public_key_hex = record.get("public_key")?.as_str()?;
+    if local_descriptor_json.get("public_key").and_then(|value| value.as_str())
+        != Some(public_key_hex)
+    {
+        return None;
+    }
+    let public_key_bytes = decode_evidence_hex(public_key_hex, 32)?;
+    let public_key_array: [u8; 32] = public_key_bytes.try_into().ok()?;
+    let verifying_key = VerifyingKey::from_bytes(&public_key_array).ok()?;
+    let signature_hex = record.get("signature")?.as_str()?;
+    let signature_bytes = decode_evidence_hex(signature_hex, 64)?;
+    let signature = Signature::from_slice(&signature_bytes).ok()?;
+    let mut unsigned = record.clone();
+    unsigned.as_object_mut()?.remove("signature")?;
+    let canonical = serde_json::to_vec(&unsigned).ok()?;
+    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\0".to_vec();
+    message.extend_from_slice(&canonical);
+    verifying_key.verify(&message, &signature).ok()?;
+    Some(format!("{:x}", Sha256::digest(&canonical)))
+}
+
 async fn run_swarm(
     mut command_rx: tokio_mpsc::UnboundedReceiver<HostCommand>,
+    command_tx: tokio_mpsc::UnboundedSender<HostCommand>,
     ready_tx: mpsc::SyncSender<Result<(String, String), ()>>,
     identity_seed: Zeroizing<Vec<u8>>,
     active_connections: Arc<AtomicU32>,
     connected_peer_ids: Arc<Mutex<Vec<String>>>,
     storage: Arc<Mutex<Option<StorageConfig>>>,
+    signed_connection_evidence: Arc<Mutex<Vec<String>>>,
     cached_bootstrap: Vec<String>,
     peer_cache_path: Option<PathBuf>,
     dht_store_path: PathBuf,
@@ -1310,6 +1658,9 @@ async fn run_swarm(
         (PeerId, String, String),
     > = HashMap::new();
     let mut auto_authenticated: HashSet<PeerId> = HashSet::new();
+    let mut authenticated_sessions: HashMap<PeerId, (String, String, String)> = HashMap::new();
+    let mut transport_paths: HashMap<PeerId, String> = HashMap::new();
+    let mut relay_reservation_candidates: HashSet<PeerId> = HashSet::new();
     let mut provider_queries: HashMap<
         kad::QueryId,
         (mpsc::SyncSender<Result<Vec<String>, ()>>, Vec<PeerId>),
@@ -1338,7 +1689,9 @@ async fn run_swarm(
                             if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
                                 if let Ok(peer_id) = PeerId::from_str(address.to_string().rsplit('/').next().unwrap_or_default()) {
                                     if let Ok(peer_addr) = Multiaddr::from_str(peer) {
-                                        swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                        swarm.behaviour_mut()
+                                            .dht
+                                            .add_address(&peer_id, peer_addr);
                                         let _ = swarm.behaviour_mut().dht.bootstrap();
                                     }
                                 }
@@ -1424,15 +1777,52 @@ async fn run_swarm(
             let _ = swarm.dial(address);
         }
     }
+    // Start several independent Nostr relay subscriptions as replaceable
+    // bootstrap transports. Only signed, fresh, public addresses are forwarded
+    // to the existing libp2p bootstrap path; relays never authenticate peers.
+    let (published_address_tx, published_address_rx) = tokio::sync::watch::channel(None::<String>);
+    let (_onion_address_tx, onion_address_rx) =
+        tokio::sync::watch::channel(configured_onion_peer_address(&local_peer_id));
+    if let Ok(network_id) =
+        crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
+    {
+        tokio::spawn(crate::nostr_publisher::run(
+            Zeroizing::new(identity_seed.to_vec()),
+            network_id.clone(),
+            published_address_rx,
+        ));
+        tokio::spawn(crate::nostr_publisher::run(
+            Zeroizing::new(identity_seed.to_vec()),
+            network_id.clone(),
+            onion_address_rx,
+        ));
+        for relay_url in crate::nostr_discovery::configured_relays() {
+            let relay_network_id = network_id.clone();
+            let relay_command_tx = command_tx.clone();
+            tokio::spawn(async move {
+                crate::nostr_discovery::run_relay(relay_url, relay_network_id, relay_command_tx)
+                    .await;
+            });
+        }
+    }
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
     let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
+    let mut direct_public_address: Option<String> = None;
+    let mut relay_public_address: Option<String> = None;
+    let mut onion_dial_routes: HashMap<PeerId, Multiaddr> = HashMap::new();
+    let mut onion_bridge_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
 
     loop {
         tokio::select! {
             _ = bootstrap_retry_tick.tick() => {
                 for cached in &bootstrap_addresses {
                     if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
+                }
+                for (peer, address) in &onion_dial_routes {
+                    if !swarm.is_connected(peer) {
+                        let _ = swarm.dial(address.clone());
+                    }
                 }
                 let _ = swarm.behaviour_mut().dht.bootstrap();
             }
@@ -1456,9 +1846,46 @@ async fn run_swarm(
                         if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
+                        if let Some((hostname, onion_port, peer_id)) =
+                            parse_onion_bootstrap_address(&address)
+                        {
+                            if peer_id == *swarm.local_peer_id() {
+                                continue;
+                            }
+                            if !onion_dial_routes.contains_key(&peer_id)
+                                && onion_dial_routes.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                            {
+                                if let Ok((local_port, task)) =
+                                    start_tor_onion_bridge(hostname, onion_port).await
+                                {
+                                    if let Ok(peer_addr) = Multiaddr::from_str(&format!(
+                                        "/ip4/127.0.0.1/tcp/{local_port}"
+                                    )) {
+                                        let dial_addr = peer_addr.clone().with(
+                                            libp2p::multiaddr::Protocol::P2p(peer_id.clone()),
+                                        );
+                                        swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                        onion_dial_routes.insert(peer_id.clone(), dial_addr.clone());
+                                        onion_bridge_tasks.push(task);
+                                        if !swarm.is_connected(&peer_id) {
+                                            let _ = swarm.dial(dial_addr);
+                                        }
+                                    } else {
+                                        task.abort();
+                                    }
+                                }
+                            } else if let Some(route) = onion_dial_routes.get(&peer_id) {
+                                if !swarm.is_connected(&peer_id) {
+                                    let _ = swarm.dial(route.clone());
+                                }
+                            }
+                            continue;
+                        }
                         if let Ok(address) = Multiaddr::from_str(&address) {
                             let canonical = address.to_string();
-                            if !bootstrap_addresses.contains(&canonical) && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+                            if !bootstrap_addresses.contains(&canonical)
+                                && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                            {
                                 bootstrap_addresses.push(canonical.clone());
                                 if let Some(path) = peer_cache_path.as_ref() {
                                     let _ = persist_bootstrap_address(path, &canonical);
@@ -1514,6 +1941,90 @@ async fn run_swarm(
             }
             event = swarm.select_next_some() => {
                 match event {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Autonat(
+                        autonat::Event::StatusChanged { new, .. }
+                    )) => {
+                        match new {
+                            autonat::NatStatus::Public(address) => {
+                                let local = *swarm.local_peer_id();
+                                let public_address = match address.iter().last() {
+                                    Some(libp2p::multiaddr::Protocol::P2p(peer)) if peer == local => address,
+                                    _ => address.with(libp2p::multiaddr::Protocol::P2p(local)),
+                                };
+                                direct_public_address = Some(public_address.to_string());
+                                let _ = published_address_tx.send(direct_public_address.clone());
+                            }
+                            autonat::NatStatus::Private | autonat::NatStatus::Unknown => {
+                                direct_public_address = None;
+                                let _ = published_address_tx.send(relay_public_address.clone());
+                            }
+                        }
+                    }
+                    SwarmEvent::NewListenAddr { address, .. }
+                        if address.iter().any(|part| matches!(
+                            part,
+                            libp2p::multiaddr::Protocol::P2pCircuit
+                        )) =>
+                    {
+                        let local = *swarm.local_peer_id();
+                        let route = match address.iter().last() {
+                            Some(libp2p::multiaddr::Protocol::P2p(peer)) if peer == local => address,
+                            _ => address.with(libp2p::multiaddr::Protocol::P2p(local)),
+                        };
+                        relay_public_address = Some(route.to_string());
+                        // Prefer a verified direct public address; retain the relay
+                        // route as the automatic fallback while NAT is restrictive.
+                        let _ = published_address_tx.send(
+                            direct_public_address.clone().or(relay_public_address.clone())
+                        );
+                    }
+                    SwarmEvent::ListenerClosed { addresses, .. }
+                        if addresses.iter().any(|address| address.iter().any(|part| matches!(
+                            part,
+                            libp2p::multiaddr::Protocol::P2pCircuit
+                        ))) =>
+                    {
+                        relay_public_address = None;
+                        let _ = published_address_tx.send(direct_public_address.clone());
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Dcutr(event)) => {
+                        if let Some((network_id, nonce, remote_descriptor)) = authenticated_sessions.get(&event.remote_peer_id) {
+                            if let Some(record) = append_signed_connection_evidence(
+                                &identity_seed,
+                                &signed_connection_evidence,
+                                &swarm.local_peer_id().to_string(),
+                                &event.remote_peer_id.to_string(),
+                                network_id,
+                                nonce,
+                                if event.result.is_ok() { "direct" } else { "relay_fallback" },
+                                if event.result.is_ok() {
+                                    "dcutr_direct_upgrade_succeeded"
+                                } else {
+                                    "dcutr_direct_upgrade_failed"
+                                },
+                                Some(remote_descriptor),
+                            ) {
+                                let request = serde_json::json!({
+                                    "type":"edge.peer.evidence",
+                                    "evidence":record
+                                });
+                                let _ = swarm.behaviour_mut().edge.send_request(
+                                    &event.remote_peer_id, request,
+                                );
+                            }
+                        }
+                        if event.result.is_ok() {
+                            eprintln!(
+                                "IAOGPT_DCUTR_DIRECT_UPGRADE peer={}",
+                                event.remote_peer_id
+                            );
+                        } else {
+                            eprintln!(
+                                "IAOGPT_DCUTR_DIRECT_UPGRADE_FAILED peer={}",
+                                event.remote_peer_id
+                            );
+                        }
+                    }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Mdns(mdns::Event::Discovered(peers))) => {
                         // LAN discovery is active only while the owner has explicitly started
                         // the network-only node. mDNS hints are never persisted or trusted:
@@ -1525,9 +2036,11 @@ async fn run_swarm(
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
-                        peer: _, message: request_response::Message::Request { request, channel, .. }, ..
+                        peer, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
-                        let response = handle_edge_request(request, &local_peer_id, &identity_seed, &storage);
+                        let response = handle_edge_request_from_peer(
+                            request, &peer, &local_peer_id, &identity_seed, &storage,
+                        );
                         if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
                             if let (Some(manifest_id), Some(index)) = (
                                 response.get("receipt").and_then(|v| v.get("manifest_id")).and_then(|v| v.as_str()),
@@ -1560,7 +2073,44 @@ async fn run_swarm(
                                     &nonce,
                                 )
                             {
-                                auto_authenticated.insert(peer);
+                                if auto_authenticated.insert(peer) {
+                                    if let Ok(mut peers) = connected_peer_ids.lock() {
+                                        let peer_text = peer.to_string();
+                                        if !peers.contains(&peer_text) {
+                                            peers.push(peer_text);
+                                        }
+                                    }
+                                    active_connections.fetch_add(1, Ordering::SeqCst);
+                                }
+                                authenticated_sessions.insert(
+                                    peer,
+                                    (
+                                        expected_network_id.clone(),
+                                        nonce.clone(),
+                                        response.get("descriptor").and_then(|value| value.as_str()).unwrap_or_default().to_owned(),
+                                    ),
+                                );
+                                let path = transport_paths
+                                    .get(&peer)
+                                    .cloned()
+                                    .unwrap_or_else(|| "transport-unclassified".to_owned());
+                                if let Some(record) = append_signed_connection_evidence(
+                                    &identity_seed,
+                                    &signed_connection_evidence,
+                                    &swarm.local_peer_id().to_string(),
+                                    &peer.to_string(),
+                                    &expected_network_id,
+                                    &nonce,
+                                    &path,
+                                    "noise_identity_authenticated",
+                                    response.get("descriptor").and_then(|value| value.as_str()),
+                                ) {
+                                    let request = serde_json::json!({
+                                        "type":"edge.peer.evidence",
+                                        "evidence":record
+                                    });
+                                    let _ = swarm.behaviour_mut().edge.send_request(&peer, request);
+                                }
                             }
                         }
                     }
@@ -1595,6 +2145,26 @@ async fn run_swarm(
                         if let Some((reply, _)) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
+                        // Discover relay servers from authenticated Identify protocol
+                        // capabilities. Reserve from a bounded set of independent,
+                        // publicly reachable peers; never rely on a fixed relay host.
+                        let offers_relay = info.protocols.iter().any(|protocol| {
+                            protocol.as_ref() == "/libp2p/circuit/relay/0.2.0/hop"
+                        });
+                        if offers_relay
+                            && !relay_reservation_candidates.contains(&peer_id)
+                            && relay_reservation_candidates.len() < 3
+                        {
+                            if let Some(relay_address) = info.listen_addrs.iter().find_map(|advertised| {
+                                authenticated_peer_address(advertised, &peer_id)
+                                    .and_then(|canonical| Multiaddr::from_str(&canonical).ok())
+                                    .filter(crate::nostr_bootstrap::is_public_multiaddr)
+                            }) {
+                                if command_tx.send(HostCommand::EnableRelay(relay_address.to_string())).is_ok() {
+                                    relay_reservation_candidates.insert(peer_id);
+                                }
+                            }
+                        }
                         // Only addresses advertised on an authenticated Identify
                         // stream are eligible for durable discovery persistence.
                         for advertised in info.listen_addrs {
@@ -1628,7 +2198,25 @@ async fn run_swarm(
                         // addresses; bootstrap now that Kademlia can route to it.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
-                    SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                    SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+                        let remote_address = endpoint.get_remote_address().to_string();
+                        let is_onion_tunnel = onion_dial_routes
+                            .get(&peer_id)
+                            .is_some_and(|route| {
+                                let suffix = format!("/p2p/{peer_id}");
+                                route
+                                    .to_string()
+                                    .strip_suffix(&suffix)
+                                    == Some(remote_address.as_str())
+                            });
+                        let path = if remote_address.contains("/p2p-circuit") {
+                            "relay"
+                        } else if is_onion_tunnel {
+                            "tor_socks5"
+                        } else {
+                            "direct_or_lan"
+                        };
+                        transport_paths.insert(peer_id, path.to_owned());
                         if !auto_authenticated.contains(&peer_id)
                             && !pending_auto_auth.values().any(|(peer, _, _)| peer == &peer_id)
                         {
@@ -1637,11 +2225,6 @@ async fn run_swarm(
                                 pending_auto_auth.insert(request_id, (peer_id, network_id, nonce));
                             }
                         }
-                        if let Ok(mut peers) = connected_peer_ids.lock() {
-                            let peer = peer_id.to_string();
-                            if !peers.contains(&peer) { peers.push(peer); }
-                        }
-                        active_connections.fetch_add(1, Ordering::SeqCst);
                         // A newly authenticated peer may be the first reachable
                         // DHT seed. Bootstrap opportunistically; no fixed server
                         // or rendezvous endpoint is required.
@@ -1668,17 +2251,20 @@ async fn run_swarm(
                             // transport session. A reconnect must perform a
                             // fresh nonce-bound handshake before being counted
                             // as an authenticated IAOGPT peer again.
-                            auto_authenticated.remove(&peer_id);
+                            if auto_authenticated.remove(&peer_id) {
+                                let _ = active_connections.try_update(
+                                    Ordering::SeqCst,
+                                    Ordering::SeqCst,
+                                    |count| Some(count.saturating_sub(1)),
+                                );
+                            }
+                            authenticated_sessions.remove(&peer_id);
+                            transport_paths.remove(&peer_id);
                             pending_auto_auth.retain(|_, (pending_peer, _, _)| pending_peer != &peer_id);
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
                             }
                         }
-                        let _ = active_connections.try_update(
-                            Ordering::SeqCst,
-                            Ordering::SeqCst,
-                            |count| Some(count.saturating_sub(1)),
-                        );
                     }
                     _ => {}
                 }
@@ -1759,6 +2345,24 @@ mod tests {
         let raw = format!("{valid},invalid,{valid},/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}");
         let parsed = parse_bootstrap_addresses(&raw);
         assert_eq!(parsed, vec![valid]);
+    }
+
+    #[test]
+    fn canonicalizes_v3_onion_peer_routes_for_local_socks_tunnel() {
+        let mut seed = [57u8; 32];
+        let peer_id = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap().public().to_peer_id();
+        let onion = format!(
+            "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd:4001/p2p/{peer_id}"
+        );
+        assert_eq!(canonical_bootstrap_address(&onion), Some(onion.clone()));
+        let (hostname, port, parsed_peer) =
+            parse_onion_bootstrap_address(&onion).expect("valid v3 onion route");
+        assert_eq!(hostname, "vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd");
+        assert_eq!(port, 4001);
+        assert_eq!(parsed_peer, peer_id);
+        assert!(parse_onion_bootstrap_address(&onion.replace(":4001", ":0")).is_none());
+        assert!(parse_onion_bootstrap_address(&onion.replace("vww6", "xxxx")).is_none());
     }
 
     #[test]
@@ -1963,6 +2567,76 @@ mod tests {
         node_a.stop_node().unwrap();
         node_b.stop_node().unwrap();
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn signed_connection_evidence_is_bound_to_both_authenticated_peers() {
+        let sender_seed = [41u8; 32];
+        let receiver_seed = [42u8; 32];
+        let mut sender_libp2p_seed = sender_seed;
+        let mut receiver_libp2p_seed = receiver_seed;
+        let sender_peer = identity::Keypair::ed25519_from_bytes(&mut sender_libp2p_seed)
+            .unwrap().public().to_peer_id();
+        let receiver_peer = identity::Keypair::ed25519_from_bytes(&mut receiver_libp2p_seed)
+            .unwrap().public().to_peer_id();
+        let network_id =
+            crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
+                .unwrap();
+        let nonce = "d".repeat(64);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let local_descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
+            sender_seed.to_vec(), network_id.clone(), "1.0".to_owned(),
+            now, now + 300, nonce.clone(), true, false, 0,
+        ).unwrap();
+        let remote_descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
+            receiver_seed.to_vec(), network_id.clone(), "1.0".to_owned(),
+            now, now + 300, nonce.clone(), true, false, 0,
+        ).unwrap();
+        let signing_key = SigningKey::from_bytes(&sender_seed);
+        let public_key = signing_key.verifying_key().to_bytes()
+            .iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let body = serde_json::json!({
+            "schema":"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1",
+            "event":"noise_identity_authenticated",
+            "local_peer_id":sender_peer.to_string(),
+            "remote_peer_id":receiver_peer.to_string(),
+            "network_id":network_id,
+            "challenge_nonce":nonce,
+            "transport":"tcp",
+            "local_signed_descriptor":local_descriptor,
+            "remote_signed_descriptor":remote_descriptor,
+            "local_attestation_only":true,
+            "issued_at":now,
+            "public_key":public_key
+        });
+        let canonical = serde_json::to_vec(&body).unwrap();
+        let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\\0".to_vec();
+        message.extend_from_slice(&canonical);
+        let signature = signing_key.sign(&message);
+        let mut record = body;
+        record["signature"] = serde_json::Value::String(
+            signature.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
+        );
+        let serialized = serde_json::to_string(&record).unwrap();
+        let digest = verify_signed_connection_evidence(
+            &serialized, &sender_peer, &receiver_peer
+        ).expect("both signed descriptors and sender attestation verify");
+        let ack = handle_edge_request_from_peer(
+            serde_json::json!({"type":"edge.peer.evidence","evidence":serialized}),
+            &sender_peer,
+            &receiver_peer,
+            &receiver_seed,
+            &Arc::new(Mutex::new(None)),
+        );
+        assert_eq!(ack["type"], "edge.peer.evidence.accepted");
+        assert_eq!(ack["digest"], digest);
+
+        let mut tampered = record;
+        tampered["transport"] = serde_json::Value::String("quic".to_owned());
+        assert!(verify_signed_connection_evidence(
+            &serde_json::to_string(&tampered).unwrap(), &sender_peer, &receiver_peer
+        ).is_none());
     }
 
     #[test]

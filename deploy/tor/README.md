@@ -119,7 +119,5 @@ receipt and ciphertext digest before treating it as a confirmed replica.
 CI can validate the SOCKS5 protocol, config validation, Rust swarm and
 container build. It cannot prove a real onion hostname, public TCP reachability,
 two independent Tor clients, persistent disk survival, or a real Android
-phone-to-phone transfer. Android onion dialing additionally requires Orbot
-running locally with its SOCKS5 listener on 127.0.0.1:9050. Those require a provisioned host and two independently
-networked devices. The storage node remains not-ready until its local signed
+phone-to-phone transfer. Android Genesis Solo now requests Orbot startup automatically (when the app is already installed), probes its local SOCKS5 listener, validates signed v3 onion addresses, and bridges libp2p TCP streams through SOCKS5 with remote onion-name resolution. It retries discovered onion peers while Tor becomes available. Orbot remains a replaceable local Tor client: IAOGPT does not silently install it, grant Android VPN consent, or claim Tor bootstrap completion merely because the SOCKS socket accepts connections. The owner must install Orbot once and complete any Android/Orbot setup it requires. Physical Tor bootstrap, public onion reachability, persistent host survival, and a real Android-to-peer transfer still require device/network evidence. The storage node remains not-ready until its local signed
 storage opt-in and trusted manifest key are configured.

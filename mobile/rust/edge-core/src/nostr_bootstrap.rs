@@ -9,6 +9,7 @@ use libp2p::{identity, Multiaddr};
 use secp256k1::{schnorr::Signature as SchnorrSignature, Message, Secp256k1, XOnlyPublicKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use sha3::Sha3_256;
 use std::str::FromStr;
 
 // NIP-33 parameterized replaceable event: unlike ephemeral kinds (20000+),
@@ -16,6 +17,7 @@ use std::str::FromStr;
 // peers that published before it connected.
 const EVENT_KIND: u64 = 30_078;
 const DISCOVERY_D_TAG: &str = "iaogpt-genesis-bootstrap-v1";
+const ONION_DISCOVERY_D_TAG: &str = "iaogpt-genesis-onion-bootstrap-v1";
 const DISCOVERY_TAG: &str = "iaogpt-genesis-v1";
 const ANNOUNCEMENT_SCHEMA: &str = "IAOGPT_GENESIS_BOOTSTRAP_V1";
 const SIGNING_DOMAIN: &[u8] = b"IAOGPT_GENESIS_BOOTSTRAP_V1\0";
@@ -144,7 +146,10 @@ fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
         tag.as_array().is_some_and(|values| {
             values.len() >= 2
                 && values[0].as_str() == Some("d")
-                && values[1].as_str() == Some(DISCOVERY_D_TAG)
+                && matches!(
+                    values[1].as_str(),
+                    Some(DISCOVERY_D_TAG | ONION_DISCOVERY_D_TAG)
+                )
         })
     });
     if !has_topic || !has_replaceable_identifier {
@@ -167,6 +172,42 @@ fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
         .verify_schnorr(&schnorr, &message, &public_key)
         .ok()?;
     Some(())
+}
+
+/// Validate a signed Tor v3 onion multiaddress without trusting its relay.
+fn is_valid_onion_bootstrap_address(raw: &str, expected_peer: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("/onion3/") else { return false; };
+    let Some((authority, suffix)) = rest.split_once("/p2p/") else { return false; };
+    if suffix.contains('/') || suffix != expected_peer { return false; }
+    let Some((hostname, port_text)) = authority.rsplit_once(':') else { return false; };
+    if hostname.len() != 56
+        || !hostname.bytes().all(|byte| byte.is_ascii_lowercase() || (b'2'..=b'7').contains(&byte))
+        || !port_text.parse::<u16>().is_ok_and(|port| port != 0)
+    {
+        return false;
+    }
+    let alphabet = b"abcdefghijklmnopqrstuvwxyz234567";
+    let mut decoded = Vec::with_capacity(35);
+    let mut accumulator = 0u32;
+    let mut bits = 0u8;
+    for byte in hostname.bytes() {
+        let Some(value) = alphabet.iter().position(|candidate| *candidate == byte) else {
+            return false;
+        };
+        accumulator = (accumulator << 5) | value as u32;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((accumulator >> bits) as u8);
+            accumulator &= (1u32 << bits).saturating_sub(1);
+        }
+    }
+    if decoded.len() != 35 || decoded[34] != 3 { return false; }
+    let mut checksum_input = b".onion checksum".to_vec();
+    checksum_input.extend_from_slice(&decoded[..32]);
+    checksum_input.push(3);
+    let checksum = Sha3_256::digest(&checksum_input);
+    decoded[32..34] == checksum[..2]
 }
 
 /// Verify an untrusted Nostr event and return its public libp2p multiaddress.
@@ -226,6 +267,9 @@ pub fn verify_bootstrap_event(
         return None;
     }
 
+    if is_valid_onion_bootstrap_address(&address_text, &peer_id_text) {
+        return Some(address_text);
+    }
     let address = Multiaddr::from_str(&address_text).ok()?;
     let components: Vec<_> = address.iter().collect();
     let Some(libp2p::multiaddr::Protocol::P2p(address_peer)) = components.last() else {
@@ -319,6 +363,35 @@ mod tests {
             verify_bootstrap_event(event, "mesh-v1".into(), now),
             Some(content["multiaddr"].as_str().unwrap().to_owned())
         );
+    }
+
+    #[test]
+    fn accepts_signed_tor_v3_onion_bootstrap_bound_to_peer_id() {
+        let now = 1_800_000_000;
+        let hostname = "vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd";
+        let event = signed_event(
+            now,
+            &format!("/onion3/{hostname}:4001/p2p/{{peer}}"),
+            "mesh-v1",
+        );
+        let parsed: Value = serde_json::from_str(&event).unwrap();
+        let content: Value = serde_json::from_str(parsed["content"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            verify_bootstrap_event(event, "mesh-v1".into(), now),
+            Some(content["multiaddr"].as_str().unwrap().to_owned())
+        );
+    }
+
+    #[test]
+    fn rejects_onion_address_with_invalid_v3_checksum() {
+        let now = 1_800_000_000;
+        let hostname = "a".repeat(56);
+        let event = signed_event(
+            now,
+            &format!("/onion3/{hostname}:4001/p2p/{{peer}}"),
+            "mesh-v1",
+        );
+        assert_eq!(verify_bootstrap_event(event, "mesh-v1".into(), now), None);
     }
 
     #[test]

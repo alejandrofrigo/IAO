@@ -26,6 +26,8 @@ class EdgeIdentityStore(context: Context) {
     private val alias = "iaogpt-edge-identity-wrap-v1"
     private val keyFile = File(appContext.noBackupFilesDir, "iaogpt-edge-identity.ed25519.enc")
 
+    fun hasExistingIdentity(): Boolean = keyFile.isFile && keyFile.length() in 29..128
+
     @Synchronized
     fun loadOrCreateSeed(): ByteArray {
         require(!keyFile.isSymbolicLinkCompat()) { "EDGE_IDENTITY_PATH_UNSAFE" }

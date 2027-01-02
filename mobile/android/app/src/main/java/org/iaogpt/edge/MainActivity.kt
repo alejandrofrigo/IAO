@@ -36,10 +36,25 @@ class MainActivity : Activity() {
             val listen = intent.getStringExtra(EdgeNodeService.EXTRA_LISTEN_ADDRESS)
             val connections = intent.getIntExtra(EdgeNodeService.EXTRA_CONNECTIONS, 0)
             val remotePeers = intent.getStringArrayListExtra(EdgeNodeService.EXTRA_CONNECTED_PEERS).orEmpty()
+            val evidence = intent.getStringArrayListExtra(EdgeNodeService.EXTRA_EVIDENCE)
+            val torStatus = intent.getStringExtra(EdgeNodeService.EXTRA_TOR_STATUS)
+            if (evidence != null) {
+                if (evidence.isEmpty()) {
+                    peerStatus.text = "Todavía no hay evidencia firmada: se requiere completar un handshake autenticado y, para acreditar hole punching, recibir el evento DCUtR."
+                } else {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "IAOGPT Genesis Mesh — evidencia firmada")
+                        putExtra(Intent.EXTRA_TEXT, evidence.joinToString("\n\n"))
+                    }
+                    startActivity(Intent.createChooser(share, "Compartir evidencia firmada de Genesis Solo"))
+                }
+                return
+            }
             peerStatus.text = when {
                 error != null -> error
-                peerId != null -> "PeerID local: $peerId\nDirección de escucha: $listen\nConexiones autenticadas: $connections\nPeerIDs remotos autenticados: ${remotePeers.joinToString().ifBlank { "ninguno" }}"
-                else -> message ?: "Servicio P2P activo; esperando estado del Swarm."
+                peerId != null -> "PeerID local: $peerId\nTor: ${torStatus ?: "comprobando"}\nDirección de escucha: $listen\nConexiones autenticadas: $connections\nPeerIDs remotos autenticados: ${remotePeers.joinToString().ifBlank { "ninguno" }}"
+                else -> listOfNotNull(message ?: "Servicio P2P activo; esperando estado del Swarm.", torStatus?.let { "Tor: $it" }).joinToString("\n")
             }
         }
     }
@@ -49,10 +64,11 @@ class MainActivity : Activity() {
 
         identity = EdgeIdentityStore(this)
         transport = RustEdgeP2PTransport(identity)
-        // Keep DHT records and authenticated bootstrap hints in app-private durable storage.
-        transport.configurePeerCache(File(filesDir, "iaogpt-peer-cache.json").absolutePath)
+        // Mobile DHT and peer discovery hints remain memory-only under network-only consent.
         participation = EdgeParticipationController(this, transport)
+        EdgeParticipationController.renewNetworkConsentIfNeeded(this, identity)
         val restored = participation.isOwnerConsentActive()
+        if (restored) EdgeParticipationController.enableAutoRenewForExistingConsent(this, identity)
 
         val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
         val revocationOutbox = File(noBackupFilesDir, "iaogpt-edge-revocation-outbox.json")
@@ -62,7 +78,7 @@ class MainActivity : Activity() {
         }
         val details = TextView(this).apply {
             text = "IAOGPT solicita tu autorización para participar. Puedes empezar solo con identidad y conexiones P2P: " +
-                "no se almacena nada, no se ejecuta código y no se habilita cómputo. Si además aceptas almacenamiento, " +
+                "no se almacenan fragmentos ni datos de pares, no se ejecuta código y no se habilita cómputo. La identidad y el consentimiento firmados se conservan cifrados localmente. Si además aceptas almacenamiento, " +
                 "el teléfono conservará únicamente fragmentos cifrados opacos, hasta 500.000 bytes en total. " +
                 "No accedemos a archivos personales. La invitación de solo red no genera una recompensa. " +
                 "En esta versión todavía no se emiten créditos ni pagos: el sistema de recompensas está en una rama separada y no está integrado ni financiado en este cliente. " +
@@ -101,11 +117,6 @@ class MainActivity : Activity() {
             }
         }
 
-        val peerAddress = EditText(this).apply {
-            hint = "Multiaddress P2P (/ip4/.../p2p/...) o Tor tor://<v3-onion>.onion/<PeerID> (Orbot SOCKS5 127.0.0.1:9050 activo)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setSingleLine(true)
-        }
         peerStatus = TextView(this).apply { textSize = 13f }
         fun refreshPeerStatus() {
             val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
@@ -133,11 +144,11 @@ class MainActivity : Activity() {
                     }
                     // This identity is generated on-device; no publisher trust key is used in network-only mode.
                     seed = identity.loadOrCreateSeed()
-                    val signedConsent = EdgeNetworkConsent.create(seed, bandwidthBps = 1_000_000L)
-                    participation.enableNetworkOnlyByOwnerAction(signedConsent)
+                    val signedConsent = EdgeNetworkConsent.create(seed, leaseSeconds = 604_800L, bandwidthBps = 1_000_000L)
+                    participation.enableNetworkOnlyByOwnerAction(signedConsent, EdgeResourceOffer.publicKeyHex(seed))
                     EdgeNodeService.startNetworkOnly(this@MainActivity)
-                    refresh("Aceptación explícita firmada y guardada. IAOGPT activa el nodo P2P en modo solo red; no se almacena nada y no se habilita CPU ni inferencia.")
-                    peerStatus.text = "Nodo de red iniciado; introduce una dirección de otro peer para completar el intercambio autenticado."
+                    refresh("Aceptación explícita firmada y guardada. IAOGPT activa el nodo P2P en modo solo red; no se almacenan fragmentos ni datos de pares y no se habilita CPU ni inferencia.")
+                    peerStatus.text = "Genesis Solo activo: buscando pares y conectando automáticamente. No se requiere introducir direcciones."
                 } catch (failure: Exception) {
                     refresh("No se pudo aceptar la invitación: ${failure.message ?: "error de consentimiento"}")
                 } finally {
@@ -146,22 +157,6 @@ class MainActivity : Activity() {
             }
         }
 
-        val connectPeer = Button(this).apply {
-            text = "Conectar con otro nodo P2P"
-            setOnClickListener {
-                try {
-                    check(participation.isNetworkConsentActive()) { "EDGE_SIGNED_NETWORK_CONSENT_REQUIRED: acepta primero la invitación de IAOGPT." }
-                    val address = peerAddress.text.toString().trim()
-                    require(address.isNotEmpty() && address.contains("/p2p/")) {
-                        "Introduce una multiaddress completa que termine en /p2p/PeerID."
-                    }
-                    EdgeNodeService.bootstrap(this@MainActivity, address)
-                    peerStatus.text = "Bootstrap P2P/DHT solicitado. Se guardará la dirección pública y se intentará incorporarse a Kademlia; esto aún no confirma una conexión autenticada."
-                } catch (failure: Exception) {
-                    peerStatus.text = "No se pudo iniciar la conexión: ${failure.message ?: "multiaddress inválida"}"
-                }
-            }
-        }
         val inspectNode = Button(this).apply {
             text = "Actualizar estado del nodo"
             setOnClickListener { refreshPeerStatus() }
@@ -278,8 +273,6 @@ class MainActivity : Activity() {
             addView(batteryConsent)
             addView(status)
             addView(enable)
-            addView(peerAddress)
-            addView(connectPeer)
             addView(inspectNode)
             addView(peerStatus)
             addView(disable)
