@@ -45,8 +45,6 @@ class EdgeNodeService : Service() {
     }
     override fun onCreate() {
         super.onCreate()
-        TorClientController.requestStart(this.applicationContext)
-        renewalHandler.post(torMonitorTask)
         val channel = "iaogpt-genesis-node"
         if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, "IAOGPT Genesis Mesh", NotificationManager.IMPORTANCE_LOW))
         val notification = NotificationCompat.Builder(this, channel).setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("IAOGPT Genesis Mesh").setContentText("Genesis Solo: descubrimiento y conexión P2P automáticos").setOngoing(true).build()
@@ -61,6 +59,10 @@ class EdgeNodeService : Service() {
             stopSelf()
             return
         }
+        // Start the optional local Tor client only after verifying the owner's
+        // signed network-only consent. No Tor traffic starts without that opt-in.
+        TorClientController.requestStart(this.applicationContext)
+        renewalHandler.post(torMonitorTask)
         transport = RustEdgeP2PTransport(identity)
         val peerId = transport.start()
         publish(this, EdgeNodeService.EXTRA_PEER_ID, peerId)
