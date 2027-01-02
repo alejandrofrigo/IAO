@@ -172,7 +172,7 @@ def _request(provider, messages, timeout):
             content = item.get("content", "")
             if isinstance(content, str) and content:
                 transcript.append(f"{role}: {content}")
-        prompt = "\\n\\n".join(transcript)
+        prompt = "\n\n".join(transcript)
         if not prompt or len(prompt) > 32_000:
             raise ValueError("CHATGO_A2A_PROMPT_INVALID")
         response = client.send_message(prompt)
@@ -191,7 +191,7 @@ def _request(provider, messages, timeout):
                     collect_chatgo_text(entry)
 
         collect_chatgo_text(response)
-        answer = "\\n".join(dict.fromkeys(text_parts)).strip()
+        answer = "\n".join(dict.fromkeys(text_parts)).strip()
         if not answer:
             raise RuntimeError("CHATGO_A2A_TEXT_RESPONSE_MISSING")
         return answer[:24_000], str(card.get("name", "ChatGo A2A"))[:120]
