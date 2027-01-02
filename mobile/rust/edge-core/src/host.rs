@@ -1035,14 +1035,38 @@ fn descriptor_matches_authenticated_peer(
         == Some(authenticated_peer_id)
 }
 
+fn is_valid_onion_v3_hostname(hostname: &str) -> bool {
+    if hostname.len() != 56 { return false; }
+    let alphabet = b"abcdefghijklmnopqrstuvwxyz234567";
+    let mut decoded = Vec::with_capacity(35);
+    let mut accumulator = 0u32;
+    let mut bits = 0u8;
+    for byte in hostname.bytes() {
+        let Some(value) = alphabet.iter().position(|candidate| *candidate == byte) else {
+            return false;
+        };
+        accumulator = (accumulator << 5) | value as u32;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((accumulator >> bits) as u8);
+            accumulator &= (1u32 << bits).saturating_sub(1);
+        }
+    }
+    if decoded.len() != 35 || decoded[34] != 3 { return false; }
+    let mut input = b".onion checksum".to_vec();
+    input.extend_from_slice(&decoded[..32]);
+    input.push(3);
+    let checksum = sha3::Sha3_256::digest(&input);
+    decoded[32..34] == checksum[..2]
+}
+
 fn parse_onion_bootstrap_address(raw: &str) -> Option<(String, u16, PeerId)> {
     let rest = raw.strip_prefix("/onion3/")?;
     let (authority, peer_text) = rest.split_once("/p2p/")?;
     if peer_text.contains('/') { return None; }
     let (hostname, port_text) = authority.rsplit_once(':')?;
-    if hostname.len() != 56
-        || !hostname.bytes().all(|byte| byte.is_ascii_lowercase() || (b'2'..=b'7').contains(&byte))
-    { return None; }
+    if !is_valid_onion_v3_hostname(hostname) { return None; }
     let port = port_text.parse::<u16>().ok()?;
     if port == 0 { return None; }
     Some((hostname.to_owned(), port, PeerId::from_str(peer_text).ok()?))
@@ -2234,7 +2258,7 @@ mod tests {
         assert_eq!(port, 4001);
         assert_eq!(parsed_peer, peer_id);
         assert!(parse_onion_bootstrap_address(&onion.replace(":4001", ":0")).is_none());
-        assert!(parse_onion_bootstrap_address(&onion.replace("vww6", "xxxx")).is_some());
+        assert!(parse_onion_bootstrap_address(&onion.replace("vww6", "xxxx")).is_none());
     }
 
     #[test]
