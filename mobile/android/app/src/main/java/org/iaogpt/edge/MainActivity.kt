@@ -36,6 +36,20 @@ class MainActivity : Activity() {
             val listen = intent.getStringExtra(EdgeNodeService.EXTRA_LISTEN_ADDRESS)
             val connections = intent.getIntExtra(EdgeNodeService.EXTRA_CONNECTIONS, 0)
             val remotePeers = intent.getStringArrayListExtra(EdgeNodeService.EXTRA_CONNECTED_PEERS).orEmpty()
+            val evidence = intent.getStringArrayListExtra(EdgeNodeService.EXTRA_EVIDENCE)
+            if (evidence != null) {
+                if (evidence.isEmpty()) {
+                    peerStatus.text = "Todavía no hay evidencia firmada: se requiere completar un handshake autenticado y, para acreditar hole punching, recibir el evento DCUtR."
+                } else {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "IAOGPT Genesis Mesh — evidencia firmada")
+                        putExtra(Intent.EXTRA_TEXT, evidence.joinToString("\n\n"))
+                    }
+                    startActivity(Intent.createChooser(share, "Compartir evidencia firmada de Genesis Solo"))
+                }
+                return
+            }
             peerStatus.text = when {
                 error != null -> error
                 peerId != null -> "PeerID local: $peerId\nDirección de escucha: $listen\nConexiones autenticadas: $connections\nPeerIDs remotos autenticados: ${remotePeers.joinToString().ifBlank { "ninguno" }}"
@@ -225,6 +239,13 @@ class MainActivity : Activity() {
             }
         }
 
+        val exportEvidence = Button(this).apply {
+            text = "Exportar evidencia firmada de Genesis Solo"
+            setOnClickListener {
+                EdgeNodeService.exportEvidence(this@MainActivity)
+            }
+        }
+
         val disable = Button(this).apply {
             text = "Pausar y revocar participación"
             setOnClickListener {
@@ -281,6 +302,7 @@ class MainActivity : Activity() {
             addView(peerAddress)
             addView(connectPeer)
             addView(inspectNode)
+            addView(exportEvidence)
             addView(peerStatus)
             addView(disable)
         }
