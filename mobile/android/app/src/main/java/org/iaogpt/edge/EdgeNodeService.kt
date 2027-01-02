@@ -20,30 +20,30 @@ class EdgeNodeService : Service() {
         transport = RustEdgeP2PTransport(EdgeIdentityStore(this))
         transport.configurePeerCache(filesDir.resolve("iaogpt-peer-cache.json").absolutePath)
         val peerId = transport.start()
-        publish(this, EXTRA_PEER_ID, peerId)
-        publish(this, EXTRA_MESSAGE, "Swarm libp2p iniciado; esperando conexión autenticada.")
+        publish(this, EdgeNodeService.EXTRA_PEER_ID, peerId)
+        publish(this, EdgeNodeService.EXTRA_MESSAGE, "Swarm libp2p iniciado; esperando conexión autenticada.")
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (::transport.isInitialized && intent?.action == ACTION_DIAL) {
-            try { transport.dial(intent.getStringExtra(EXTRA_ADDRESS) ?: error("P2P_ADDRESS_REQUIRED")); publish(this, EXTRA_MESSAGE, "Dial iniciado; esperando autenticación Noise/Ed25519.") }
+        if (::transport.isInitialized && intent?.action == EdgeNodeService.ACTION_DIAL) {
+            try { transport.dial(intent.getStringExtra(EdgeNodeService.EXTRA_ADDRESS) ?: error("P2P_ADDRESS_REQUIRED")); publish(this, EdgeNodeService.EXTRA_MESSAGE, "Dial iniciado; esperando autenticación Noise/Ed25519.") }
             catch (e: Exception) { publish(this, EXTRA_ERROR, e.message ?: "P2P_DIAL_FAILED") }
         }
         if (::transport.isInitialized && intent?.action == ACTION_STATUS) {
-            val s = transport.status(); publish(this, EXTRA_PEER_ID, s.peerId); publish(this, EXTRA_LISTEN_ADDRESS, s.listenAddress); publish(this, EXTRA_CONNECTIONS, s.activeConnections.toInt()); publishPeers(this, s.connectedPeerIds)
+            val s = transport.status(); publish(this, EdgeNodeService.EXTRA_PEER_ID, s.peerId); publish(this, EdgeNodeService.EXTRA_LISTEN_ADDRESS, s.listenAddress); publish(this, EdgeNodeService.EXTRA_CONNECTIONS, s.activeConnections.toInt()); publishPeers(this, s.connectedPeerIds)
         }
         return START_STICKY
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() { if (::transport.isInitialized) transport.stop(); super.onDestroy() }
     companion object {
-        const val ACTION_STATUS="org.iaogpt.edge.STATUS", ACTION_DIAL="org.iaogpt.edge.DIAL"
-        const val EXTRA_ERROR="error", EXTRA_MESSAGE="message", EXTRA_PEER_ID="peer_id", EXTRA_LISTEN_ADDRESS="listen_address", EXTRA_CONNECTIONS="connections", EXTRA_CONNECTED_PEERS="connected_peers", EXTRA_ADDRESS="address"
+        const val ACTION_STATUS="org.iaogpt.edge.STATUS", EdgeNodeService.ACTION_DIAL="org.iaogpt.edge.DIAL"
+        const val EXTRA_ERROR="error", EdgeNodeService.EXTRA_MESSAGE="message", EdgeNodeService.EXTRA_PEER_ID="peer_id", EdgeNodeService.EXTRA_LISTEN_ADDRESS="listen_address", EdgeNodeService.EXTRA_CONNECTIONS="connections", EdgeNodeService.EXTRA_CONNECTED_PEERS="connected_peers", EdgeNodeService.EXTRA_ADDRESS="address"
         fun start(context: Context) { context.startForegroundService(Intent(context, EdgeNodeService::class.java)) }
         fun startNetworkOnly(context: Context) = start(context)
         fun requestStatus(context: Context) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_STATUS)) }
-        fun dial(context: Context, address: String) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_DIAL).putExtra(EXTRA_ADDRESS,address)) }
+        fun dial(context: Context, address: String) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(EdgeNodeService.ACTION_DIAL).putExtra(EdgeNodeService.EXTRA_ADDRESS,address)) }
         private fun publish(c: Context, key: String, value: String) { c.sendBroadcast(Intent(ACTION_STATUS).setPackage(c.packageName).putExtra(key,value)) }
         private fun publish(c: Context, key: String, value: Int) { c.sendBroadcast(Intent(ACTION_STATUS).setPackage(c.packageName).putExtra(key,value)) }
-        private fun publishPeers(c: Context, peers: List<String>) { c.sendBroadcast(Intent(ACTION_STATUS).setPackage(c.packageName).putStringArrayListExtra(EXTRA_CONNECTED_PEERS, ArrayList(peers))) }
+        private fun publishPeers(c: Context, peers: List<String>) { c.sendBroadcast(Intent(ACTION_STATUS).setPackage(c.packageName).putStringArrayListExtra(EdgeNodeService.EXTRA_CONNECTED_PEERS, ArrayList(peers))) }
     }
 }
