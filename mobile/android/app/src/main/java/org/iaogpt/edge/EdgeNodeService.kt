@@ -39,6 +39,7 @@ class EdgeNodeService : Service() {
         const val ACTION_STATUS="org.iaogpt.edge.STATUS", EdgeNodeService.ACTION_DIAL="org.iaogpt.edge.DIAL"
         const val EXTRA_ERROR="error", EdgeNodeService.EXTRA_MESSAGE="message", EdgeNodeService.EXTRA_PEER_ID="peer_id", EdgeNodeService.EXTRA_LISTEN_ADDRESS="listen_address", EdgeNodeService.EXTRA_CONNECTIONS="connections", EdgeNodeService.EXTRA_CONNECTED_PEERS="connected_peers", EdgeNodeService.EXTRA_ADDRESS="address"
         fun start(context: Context) { context.startForegroundService(Intent(context, EdgeNodeService::class.java)) }
+        fun stop(context: Context) { context.stopService(Intent(context, EdgeNodeService::class.java)) }
         fun startNetworkOnly(context: Context) = start(context)
         fun requestStatus(context: Context) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_STATUS)) }
         fun dial(context: Context, address: String) { context.startService(Intent(context, EdgeNodeService::class.java).setAction(EdgeNodeService.ACTION_DIAL).putExtra(EdgeNodeService.EXTRA_ADDRESS,address)) }
