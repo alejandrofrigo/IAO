@@ -15,6 +15,7 @@ use crate::{
     protocol::{EdgeCodec, EDGE_FEDERATION_PROTOCOL},
     shard_store::ShardStore,
 };
+use ed25519_dalek::{Signer, SigningKey};
 use futures::StreamExt;
 use libp2p::{
     autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
@@ -115,6 +116,7 @@ pub struct EdgeNode {
     identity_seed: Zeroizing<Vec<u8>>,
     storage: Arc<Mutex<Option<StorageConfig>>>,
     peer_cache_path: Mutex<Option<PathBuf>>,
+    signed_connection_evidence: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Clone)]
@@ -140,6 +142,7 @@ impl EdgeNode {
             identity_seed: Zeroizing::new(identity_seed),
             storage: Arc::new(Mutex::new(None)),
             peer_cache_path: Mutex::new(None),
+            signed_connection_evidence: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
@@ -214,6 +217,7 @@ impl EdgeNode {
         let thread_connected_peer_ids = Arc::clone(&connected_peer_ids);
         let identity_seed = Zeroizing::new(self.identity_seed.to_vec());
         let storage = Arc::clone(&self.storage);
+        let signed_connection_evidence = Arc::clone(&self.signed_connection_evidence);
         let join = thread::Builder::new()
             .name("iaogpt-libp2p-swarm".into())
             .spawn(move || {
@@ -236,6 +240,7 @@ impl EdgeNode {
                     thread_active_connections,
                     thread_connected_peer_ids,
                     storage,
+                    signed_connection_evidence,
                     cached_bootstrap,
                     peer_cache_path,
                     dht_store_path,
@@ -398,6 +403,15 @@ impl EdgeNode {
         let tx = state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?;
         tx.send(HostCommand::Dial(multiaddr))
             .map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    /// Drain locally signed connection evidence generated during this process lifetime.
+    /// Records remain memory-only and are never written to disk by this API.
+    pub fn take_signed_connection_evidence(&self) -> Vec<String> {
+        self.signed_connection_evidence
+            .lock()
+            .map(|mut records| std::mem::take(&mut *records))
+            .unwrap_or_default()
     }
 
     /// Perform an authenticated, challenge-bound peer identity exchange.
@@ -1248,6 +1262,56 @@ fn build_swarm(
     Ok(swarm)
 }
 
+
+fn append_signed_connection_evidence(
+    identity_seed: &[u8],
+    evidence: &Arc<Mutex<Vec<String>>>,
+    local_peer_id: &str,
+    remote_peer_id: &str,
+    network_id: &str,
+    nonce: &str,
+    transport: &str,
+    event_type: &str,
+) {
+    let Ok(seed) = <[u8; 32]>::try_from(identity_seed) else {
+        return;
+    };
+    let signing_key = SigningKey::from_bytes(&seed);
+    let public_key = signing_key.verifying_key().to_bytes();
+    let body = serde_json::json!({
+        "schema": "IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1",
+        "event": event_type,
+        "local_peer_id": local_peer_id,
+        "remote_peer_id": remote_peer_id,
+        "network_id": network_id,
+        "challenge_nonce": nonce,
+        "transport": transport,
+        "local_attestation_only": true,
+        "issued_at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        "public_key": public_key.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    });
+    let Ok(canonical) = serde_json::to_vec(&body) else {
+        return;
+    };
+    let mut message = b"IAOGPT_GENESIS_CONNECTION_EVIDENCE_V1\0".to_vec();
+    message.extend_from_slice(&canonical);
+    let signature = signing_key.sign(&message);
+    let mut record = body;
+    record["signature"] = serde_json::Value::String(
+        signature.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
+    );
+    if let Ok(serialized) = serde_json::to_string(&record) {
+        if let Ok(mut records) = evidence.lock() {
+            if records.len() < 256 {
+                records.push(serialized);
+            }
+        }
+    }
+}
+
 async fn run_swarm(
     mut command_rx: tokio_mpsc::UnboundedReceiver<HostCommand>,
     command_tx: tokio_mpsc::UnboundedSender<HostCommand>,
@@ -1256,6 +1320,7 @@ async fn run_swarm(
     active_connections: Arc<AtomicU32>,
     connected_peer_ids: Arc<Mutex<Vec<String>>>,
     storage: Arc<Mutex<Option<StorageConfig>>>,
+    signed_connection_evidence: Arc<Mutex<Vec<String>>>,
     cached_bootstrap: Vec<String>,
     peer_cache_path: Option<PathBuf>,
     dht_store_path: PathBuf,
@@ -1313,6 +1378,8 @@ async fn run_swarm(
         (PeerId, String, String),
     > = HashMap::new();
     let mut auto_authenticated: HashSet<PeerId> = HashSet::new();
+    let mut authenticated_sessions: HashMap<PeerId, (String, String)> = HashMap::new();
+    let mut transport_paths: HashMap<PeerId, String> = HashMap::new();
     let mut provider_queries: HashMap<
         kad::QueryId,
         (mpsc::SyncSender<Result<Vec<String>, ()>>, Vec<PeerId>),
@@ -1588,6 +1655,22 @@ async fn run_swarm(
                         let _ = published_address_tx.send(direct_public_address.clone());
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dcutr(event)) => {
+                        if let Some((network_id, nonce)) = authenticated_sessions.get(&event.remote_peer_id) {
+                            append_signed_connection_evidence(
+                                &identity_seed,
+                                &signed_connection_evidence,
+                                &swarm.local_peer_id().to_string(),
+                                &event.remote_peer_id.to_string(),
+                                network_id,
+                                nonce,
+                                if event.result.is_ok() { "direct" } else { "relay_fallback" },
+                                if event.result.is_ok() {
+                                    "dcutr_direct_upgrade_succeeded"
+                                } else {
+                                    "dcutr_direct_upgrade_failed"
+                                },
+                            );
+                        }
                         if event.result.is_ok() {
                             eprintln!(
                                 "IAOGPT_DCUTR_DIRECT_UPGRADE peer={}",
@@ -1647,6 +1730,24 @@ async fn run_swarm(
                                 )
                             {
                                 auto_authenticated.insert(peer);
+                                authenticated_sessions.insert(
+                                    peer,
+                                    (expected_network_id.clone(), nonce.clone()),
+                                );
+                                let path = transport_paths
+                                    .get(&peer)
+                                    .cloned()
+                                    .unwrap_or_else(|| "transport-unclassified".to_owned());
+                                append_signed_connection_evidence(
+                                    &identity_seed,
+                                    &signed_connection_evidence,
+                                    &swarm.local_peer_id().to_string(),
+                                    &peer.to_string(),
+                                    &expected_network_id,
+                                    &nonce,
+                                    &path,
+                                    "noise_identity_authenticated",
+                                );
                             }
                         }
                     }
@@ -1714,7 +1815,10 @@ async fn run_swarm(
                         // addresses; bootstrap now that Kademlia can route to it.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
-                    SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                    SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+                        let remote_address = endpoint.get_remote_address().to_string();
+                        let path = if remote_address.contains("/p2p-circuit") { "relay" } else { "direct_or_lan" };
+                        transport_paths.insert(peer_id, path.to_owned());
                         if !auto_authenticated.contains(&peer_id)
                             && !pending_auto_auth.values().any(|(peer, _, _)| peer == &peer_id)
                         {
@@ -1755,6 +1859,8 @@ async fn run_swarm(
                             // fresh nonce-bound handshake before being counted
                             // as an authenticated IAOGPT peer again.
                             auto_authenticated.remove(&peer_id);
+                            authenticated_sessions.remove(&peer_id);
+                            transport_paths.remove(&peer_id);
                             pending_auto_auth.retain(|_, (pending_peer, _, _)| pending_peer != &peer_id);
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
