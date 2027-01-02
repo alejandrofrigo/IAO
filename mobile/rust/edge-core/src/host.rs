@@ -2220,6 +2220,24 @@ mod tests {
     }
 
     #[test]
+    fn canonicalizes_v3_onion_peer_routes_for_local_socks_tunnel() {
+        let mut seed = [57u8; 32];
+        let peer_id = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap().public().to_peer_id();
+        let onion = format!(
+            "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd:4001/p2p/{peer_id}"
+        );
+        assert_eq!(canonical_bootstrap_address(&onion), Some(onion.clone()));
+        let (hostname, port, parsed_peer) =
+            parse_onion_bootstrap_address(&onion).expect("valid v3 onion route");
+        assert_eq!(hostname, "vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd");
+        assert_eq!(port, 4001);
+        assert_eq!(parsed_peer, peer_id);
+        assert!(parse_onion_bootstrap_address(&onion.replace(":4001", ":0")).is_none());
+        assert!(parse_onion_bootstrap_address(&onion.replace("vww6", "xxxx")).is_some());
+    }
+
+    #[test]
     fn bootstrap_cache_persists_deduplicated_peer_hints() {
         let root =
             std::env::temp_dir().join(format!("iaogpt-bootstrap-cache-{}", std::process::id()));
