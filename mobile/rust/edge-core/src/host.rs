@@ -21,7 +21,7 @@ use libp2p::{
     swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
-use std::{io::Read, path::PathBuf};
+use std::path::PathBuf;
 use tokio::sync::mpsc as tokio_mpsc;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -536,6 +536,46 @@ impl EdgeNode {
         Ok(receipt_json)
     }
 
+    /// Fetch and content-address-verify a publisher-signed manifest from an authenticated peer.
+    pub fn fetch_manifest_from_peer(
+        &self,
+        peer_id: String,
+        manifest_id: String,
+    ) -> Result<String, EdgeNodeError> {
+        if !is_lower_hex_string(&manifest_id, 64) {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let request = serde_json::json!({
+            "type":"edge.manifest.fetch","manifest_id":manifest_id
+        });
+        let envelope: serde_json::Value =
+            serde_json::from_str(&self.request_peer(peer_id.clone(), request.to_string())?)
+                .map_err(|_| EdgeNodeError::DialFailed)?;
+        if envelope.get("peer_id").and_then(|v| v.as_str()) != Some(peer_id.as_str()) {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let response = envelope.get("response").ok_or(EdgeNodeError::DialFailed)?;
+        if response.get("type").and_then(|v| v.as_str()) != Some("edge.manifest.data")
+            || response.get("manifest_id").and_then(|v| v.as_str()) != Some(manifest_id.as_str())
+        {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let manifest = response.get("manifest").ok_or(EdgeNodeError::DialFailed)?;
+        let mut unsigned = manifest.clone();
+        unsigned
+            .as_object_mut()
+            .ok_or(EdgeNodeError::DialFailed)?
+            .remove("signature")
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let canonical = serde_json::to_vec(&unsigned).map_err(|_| EdgeNodeError::DialFailed)?;
+        use sha2::{Digest, Sha256};
+        let actual_id = format!("{:x}", Sha256::digest(&canonical));
+        if actual_id != manifest_id {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        serde_json::to_string(manifest).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
     pub fn fetch_shard_from_peer(
         &self,
         peer_id: String,
@@ -806,6 +846,26 @@ fn handle_edge_request(
             );
             serde_json::json!({"type":"edge.shard.receipt","status":"AVAILABLE","receipt":receipt})
         }
+        Some("edge.manifest.fetch") => {
+            let Some(manifest_id) = request.get("manifest_id").and_then(|v| v.as_str()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_ID_REQUIRED"});
+            };
+            match store.get_manifest(manifest_id) {
+                Ok(manifest_json) => {
+                    match serde_json::from_str::<serde_json::Value>(&manifest_json) {
+                        Ok(manifest) => serde_json::json!({
+                            "type":"edge.manifest.data","manifest_id":manifest_id,"manifest":manifest
+                        }),
+                        Err(_) => {
+                            serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"})
+                        }
+                    }
+                }
+                Err(_) => {
+                    serde_json::json!({"type":"error","code":"EDGE_MANIFEST_NOT_FOUND_OR_INVALID"})
+                }
+            }
+        }
         Some("edge.shard.fetch") => {
             let (Some(manifest_id), Some(index)) = (
                 request.get("manifest_id").and_then(|v| v.as_str()),
@@ -839,10 +899,8 @@ fn automatic_peer_hello() -> Option<(String, String, serde_json::Value)> {
     let network_id =
         crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned()).ok()?;
     let mut nonce_bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom")
-        .ok()?
-        .read_exact(&mut nonce_bytes)
-        .ok()?;
+    use rand::RngCore;
+    rand::rngs::OsRng.try_fill_bytes(&mut nonce_bytes).ok()?;
     let nonce = nonce_bytes
         .iter()
         .map(|byte| format!("{byte:02x}"))
