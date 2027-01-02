@@ -18,6 +18,7 @@ class GenesisBootReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_MY_PACKAGE_REPLACED) return
 
+        TorClientController.requestStart(context.applicationContext)
         val identity = EdgeIdentityStore(context.applicationContext)
         EdgeParticipationController.enableAutoRenewForExistingConsent(context.applicationContext, identity)
         EdgeParticipationController.renewNetworkConsentIfNeeded(context.applicationContext, identity)
