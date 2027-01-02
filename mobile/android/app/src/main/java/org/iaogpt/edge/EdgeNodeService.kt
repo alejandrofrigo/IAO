@@ -21,7 +21,7 @@ class EdgeNodeService : Service() {
             val ready = TorClientController.isSocksReady()
             publish(this@EdgeNodeService, EdgeNodeService.EXTRA_TOR_STATUS,
                 when {
-                    ready -> "Tor SOCKS5 disponible en 127.0.0.1:9050"
+                    ready -> "Listener SOCKS5 local disponible; bootstrap Tor y peer remoto aún no acreditados"
                     TorClientController.isInstalled(this@EdgeNodeService) -> "Orbot instalado; esperando inicio de Tor"
                     else -> "Orbot no instalado; los peers .onion esperan el cliente Tor"
                 })
