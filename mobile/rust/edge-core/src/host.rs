@@ -1119,7 +1119,7 @@ async fn start_tor_onion_bridge(
         while let Ok((mut local, _)) = listener.accept().await {
             let hostname = onion_hostname.clone();
             tokio::spawn(async move {
-                let _ = async {
+                let handshake = tokio::time::timeout(Duration::from_secs(20), async {
                     let mut socks = TcpStream::connect(("127.0.0.1", socks_port))
                         .await
                         .map_err(|_| ())?;
@@ -1135,7 +1135,7 @@ async fn start_tor_onion_bridge(
                     socks.write_all(&request).await.map_err(|_| ())?;
                     let mut response = [0u8; 4];
                     socks.read_exact(&mut response).await.map_err(|_| ())?;
-                    if response[0] != 5 || response[1] != 0 {
+                    if response[0] != 5 || response[1] != 0 || response[2] != 0 {
                         return Err(());
                     }
                     match response[3] {
@@ -1155,12 +1155,13 @@ async fn start_tor_onion_bridge(
                         }
                         _ => return Err(()),
                     }
-                    tokio::io::copy_bidirectional(&mut local, &mut socks)
-                        .await
-                        .map_err(|_| ())?;
-                    Ok::<(), ()>(())
-                }
+                    Ok::<TcpStream, ()>(socks)
+                })
                 .await;
+                let Ok(Ok(mut socks)) = handshake else {
+                    return;
+                };
+                let _ = tokio::io::copy_bidirectional(&mut local, &mut socks).await;
             });
         }
     });
