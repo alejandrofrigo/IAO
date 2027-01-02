@@ -5,7 +5,7 @@
 //! descriptor, the network identifier, expiry, PeerID binding and public
 //! multiaddress are all checked before a dial hint is returned.
 use ed25519_dalek::{Signature as Ed25519Signature, Verifier, VerifyingKey};
-use libp2p::{identity, Multiaddr, PeerId};
+use libp2p::{identity, Multiaddr};
 use secp256k1::{schnorr::Signature as SchnorrSignature, Message, Secp256k1, XOnlyPublicKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -168,7 +168,7 @@ pub fn verify_bootstrap_event(
     let Some(libp2p::multiaddr::Protocol::P2p(address_peer)) = components.last() else {
         return None;
     };
-    if address_peer != expected_peer || !is_public_multiaddr(&address) {
+    if *address_peer != expected_peer || !is_public_multiaddr(&address) {
         return None;
     }
     Some(address.to_string())
