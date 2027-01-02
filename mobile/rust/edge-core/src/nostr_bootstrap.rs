@@ -30,40 +30,39 @@ fn decode_hex<const N: usize>(value: &str) -> Option<[u8; N]> {
 }
 
 fn is_public_multiaddr(address: &Multiaddr) -> bool {
-    let raw = address.to_string().to_ascii_lowercase();
-    if raw.contains("/p2p-circuit/") || raw.contains(".local/") {
-        return false;
+    let mut saw_public_ip = false;
+    for component in address.iter() {
+        match component {
+            libp2p::multiaddr::Protocol::Ip4(ip) => {
+                let octets = ip.octets();
+                let shared_space = octets[0] == 100 && (64..=127).contains(&octets[1]);
+                let documentation = (octets[0] == 192 && octets[1] == 0 && octets[2] == 2)
+                    || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
+                    || (octets[0] == 203 && octets[1] == 0 && octets[2] == 113);
+                if ip.is_unspecified() || ip.is_private() || ip.is_loopback() ||
+                    ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() ||
+                    shared_space || documentation {
+                    return false;
+                }
+                saw_public_ip = true;
+            }
+            libp2p::multiaddr::Protocol::Ip6(ip) => {
+                let documentation = ip.segments()[0] == 0x2001 && ip.segments()[1] == 0x0db8;
+                if ip.is_unspecified() || ip.is_loopback() || ip.is_unique_local() ||
+                    ip.is_unicast_link_local() || ip.is_multicast() || documentation {
+                    return false;
+                }
+                saw_public_ip = true;
+            }
+            libp2p::multiaddr::Protocol::Dns(_)
+            | libp2p::multiaddr::Protocol::Dns4(_)
+            | libp2p::multiaddr::Protocol::Dns6(_)
+            | libp2p::multiaddr::Protocol::Dnsaddr(_)
+            | libp2p::multiaddr::Protocol::P2pCircuit => return false,
+            _ => {}
+        }
     }
-    let parts: Vec<&str> = raw.split('/').collect();
-    for pair in parts.windows(2) {
-        if pair[0] == "ip4" {
-            let octets: Vec<u8> = pair[1].split('.').filter_map(|part| part.parse().ok()).collect();
-            if octets.len() != 4 {
-                return false;
-            }
-            let [a, b, c, _] = [octets[0], octets[1], octets[2], octets[3]];
-            if a == 0 || a == 10 || a == 127 || a >= 224 ||
-                (a == 169 && b == 254) ||
-                (a == 172 && (16..=31).contains(&b)) ||
-                (a == 192 && b == 168) ||
-                (a == 100 && (64..=127).contains(&b)) {
-                return false;
-            }
-        }
-        if pair[0] == "ip6" {
-            let ip = pair[1];
-            if ip == "::" || ip == "::1" || ip.starts_with("fc") ||
-                ip.starts_with("fd") || ip.starts_with("fe8") ||
-                ip.starts_with("fe9") || ip.starts_with("fea") ||
-                ip.starts_with("feb") || ip.starts_with("ff") {
-                return false;
-            }
-        }
-        if pair[0].starts_with("dns") && pair[1] == "localhost" {
-            return false;
-        }
-    }
-    true
+    saw_public_ip
 }
 
 fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
