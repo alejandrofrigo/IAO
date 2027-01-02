@@ -130,7 +130,7 @@ class ChatGoA2AClient:
                     collect_text(item)
 
         collect_text(response)
-        content = "\\n".join(dict.fromkeys(text_parts))[:24_000]
+        content = "\n".join(dict.fromkeys(text_parts))[:24_000]
         if not content:
             raise ChatGoA2AError("CHATGO_A2A_TEXT_RESPONSE_MISSING")
         return {
