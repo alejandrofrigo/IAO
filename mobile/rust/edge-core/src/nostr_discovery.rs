@@ -48,7 +48,10 @@ pub(crate) fn configured_relays() -> Vec<String> {
             return parsed;
         }
     }
-    DEFAULT_RELAYS.iter().map(|relay| (*relay).to_owned()).collect()
+    DEFAULT_RELAYS
+        .iter()
+        .map(|relay| (*relay).to_owned())
+        .collect()
 }
 
 fn subscription_request(now_seconds: u64) -> String {
@@ -67,9 +70,7 @@ fn subscription_request(now_seconds: u64) -> String {
 
 fn event_from_relay_frame(frame: &Value) -> Option<&Value> {
     let parts = frame.as_array()?;
-    if parts.first()?.as_str()? != "EVENT"
-        || parts.get(1)?.as_str()? != SUBSCRIPTION_ID
-    {
+    if parts.first()?.as_str()? != "EVENT" || parts.get(1)?.as_str()? != SUBSCRIPTION_ID {
         return None;
     }
     parts.get(2)
