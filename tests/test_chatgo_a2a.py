@@ -110,7 +110,7 @@ class ChatGoA2ATests(unittest.TestCase):
             config_dir = Path(directory) / ".chatgo"
             config_dir.mkdir()
             (config_dir / "config.yaml").write_text(
-                'web_enabled: true\\nweb_token: "local-secret"\\n',
+                'web_enabled: true\nweb_token: "local-secret"\n',
                 encoding="utf-8",
             )
             with patch.dict(os.environ, {
