@@ -85,8 +85,8 @@ pub(crate) async fn run_relay(
 ) {
     let mut retry = Duration::from_secs(5);
     loop {
-        match connect_async(relay_url.as_str()).await {
-            Ok((mut socket, _)) => {
+        match tokio::time::timeout(Duration::from_secs(12), connect_async(relay_url.as_str())).await {
+            Ok(Ok((mut socket, _))) => {
                 retry = Duration::from_secs(5);
                 let now = unix_time_seconds();
                 if socket
@@ -163,7 +163,7 @@ pub(crate) async fn run_relay(
                     }
                 }
             }
-            Err(_) => {}
+            _ => {}
         }
         tokio::time::sleep(retry).await;
         retry = (retry * 2).min(Duration::from_secs(300));
