@@ -17,6 +17,7 @@ use std::str::FromStr;
 // peers that published before it connected.
 const EVENT_KIND: u64 = 30_078;
 const DISCOVERY_D_TAG: &str = "iaogpt-genesis-bootstrap-v1";
+const ONION_DISCOVERY_D_TAG: &str = "iaogpt-genesis-onion-bootstrap-v1";
 const DISCOVERY_TAG: &str = "iaogpt-genesis-v1";
 const ANNOUNCEMENT_SCHEMA: &str = "IAOGPT_GENESIS_BOOTSTRAP_V1";
 const SIGNING_DOMAIN: &[u8] = b"IAOGPT_GENESIS_BOOTSTRAP_V1\0";
@@ -145,7 +146,7 @@ fn verify_nip01_event(event: &Value, now_seconds: u64) -> Option<()> {
         tag.as_array().is_some_and(|values| {
             values.len() >= 2
                 && values[0].as_str() == Some("d")
-                && values[1].as_str() == Some(DISCOVERY_D_TAG)
+                && matches!(values[1].as_str(), Some(DISCOVERY_D_TAG | ONION_DISCOVERY_D_TAG))
         })
     });
     if !has_topic || !has_replaceable_identifier {
