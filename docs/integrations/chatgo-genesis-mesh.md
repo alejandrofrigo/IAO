@@ -23,8 +23,12 @@ replica/storage provider.
 - caps prompts and response sizes;
 - does not call ChatGo MCP tools, ACP agents, terminal or computer-use APIs.
 
-The connector is opt-in and does not invent an endpoint. Configure these
-variables only on an IAOGPT runtime that is allowed to reach the ChatGo host:
+The router automatically enrolls a same-user desktop ChatGo when
+`~/.chatgo/config.yaml` has `web_enabled: true` and a saved, non-empty
+`web_token`; it uses the documented loopback listener at `127.0.0.1:8422`.
+It never changes ChatGo settings or reads its runtime logs. If ChatGo is on a
+different machine, configure these variables only on an IAOGPT runtime that
+is allowed to reach the ChatGo host:
 
 - `IAOGPT_CHATGO_A2A_URL`: HTTPS base URL of the ChatGo Web listener.
 - `IAOGPT_CHATGO_A2A_TOKEN`: ChatGo Web bearer token.
