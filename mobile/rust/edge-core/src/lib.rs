@@ -3,6 +3,8 @@ uniffi::setup_scaffolding!();
 mod dht_record_store;
 mod host;
 mod nostr_bootstrap;
+mod nostr_discovery;
+mod nostr_publisher;
 mod protocol;
 mod recovery;
 mod self_certifying;
