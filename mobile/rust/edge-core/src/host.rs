@@ -207,6 +207,7 @@ impl EdgeNode {
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
 
         let thread_command_tx = command_tx.clone();
+        let stop_command_tx = thread_command_tx.clone();
         let active_connections = Arc::clone(&state.active_connections);
         let thread_active_connections = Arc::clone(&active_connections);
         let connected_peer_ids = Arc::clone(&state.connected_peer_ids);
@@ -245,7 +246,7 @@ impl EdgeNode {
         let (peer_id, listen_address) = match ready_rx.recv_timeout(Duration::from_secs(15)) {
             Ok(Ok(value)) => value,
             Ok(Err(())) => {
-                let _ = thread_command_tx.send(HostCommand::Stop);
+                let _ = stop_command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartFailed);
             }
