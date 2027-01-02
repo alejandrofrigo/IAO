@@ -72,11 +72,15 @@ def providers():
     ]
     # ChatGo is an A2A application agent, not a libp2p peer. Register it
     # only when its owner explicitly configured both endpoint and bearer token.
-    if (os.environ.get("IAOGPT_CHATGO_A2A_URL", "").strip()
-            and os.environ.get("IAOGPT_CHATGO_A2A_TOKEN", "")):
+    try:
+        from omega.chatgo_a2a import client_from_environment
+        chatgo_client = client_from_environment()
+    except (ValueError, OSError):
+        chatgo_client = None
+    if chatgo_client is not None:
         local.append({
             "id": "chatgo-a2a",
-            "url": os.environ.get("IAOGPT_CHATGO_A2A_URL", "").strip(),
+            "url": chatgo_client.base_url,
             "model": "chatgo-agent",
             "transport": "chatgo-a2a",
             "priority": 80,
