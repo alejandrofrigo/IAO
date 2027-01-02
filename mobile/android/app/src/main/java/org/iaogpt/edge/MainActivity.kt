@@ -65,7 +65,9 @@ class MainActivity : Activity() {
         transport = RustEdgeP2PTransport(identity)
         // Mobile DHT and peer discovery hints remain memory-only under network-only consent.
         participation = EdgeParticipationController(this, transport)
+        EdgeParticipationController.renewNetworkConsentIfNeeded(this, identity)
         val restored = participation.isOwnerConsentActive()
+        if (restored) EdgeParticipationController.enableAutoRenewForExistingConsent(this, identity)
 
         val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
         val revocationOutbox = File(noBackupFilesDir, "iaogpt-edge-revocation-outbox.json")
@@ -141,8 +143,8 @@ class MainActivity : Activity() {
                     }
                     // This identity is generated on-device; no publisher trust key is used in network-only mode.
                     seed = identity.loadOrCreateSeed()
-                    val signedConsent = EdgeNetworkConsent.create(seed, bandwidthBps = 1_000_000L)
-                    participation.enableNetworkOnlyByOwnerAction(signedConsent)
+                    val signedConsent = EdgeNetworkConsent.create(seed, leaseSeconds = 604_800L, bandwidthBps = 1_000_000L)
+                    participation.enableNetworkOnlyByOwnerAction(signedConsent, EdgeResourceOffer.publicKeyHex(seed))
                     EdgeNodeService.startNetworkOnly(this@MainActivity)
                     refresh("Aceptación explícita firmada y guardada. IAOGPT activa el nodo P2P en modo solo red; no se almacenan fragmentos ni datos de pares y no se habilita CPU ni inferencia.")
                     peerStatus.text = "Genesis Solo activo: buscando pares y conectando automáticamente. No se requiere introducir direcciones."
