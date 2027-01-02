@@ -26,8 +26,8 @@ use iroh_mainline_endpoint_discovery::{
 use n0_future::StreamExt;
 use n0_mainline::{Dht, Id, Mode, MutableItem, SigningKey};
 use serde::{Deserialize, Serialize};
-use udp_addr_index::Server;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use udp_addr_index::Server;
 use zeroize::Zeroize;
 
 const ALPN: &[u8] = b"iaogpt/federation/iroh-mainline/1";
