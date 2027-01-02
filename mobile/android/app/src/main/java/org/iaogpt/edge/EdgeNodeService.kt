@@ -25,9 +25,6 @@ class EdgeNodeService : Service() {
                     TorClientController.isInstalled(this@EdgeNodeService) -> "Orbot instalado; esperando inicio de Tor"
                     else -> "Orbot no instalado; los peers .onion esperan el cliente Tor"
                 })
-            if (!ready && TorClientController.isInstalled(this@EdgeNodeService)) {
-                TorClientController.requestStart(this@EdgeNodeService)
-            }
             renewalHandler.postDelayed(this, 30_000L)
         }
     }
